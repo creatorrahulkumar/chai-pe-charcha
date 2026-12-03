@@ -17,6 +17,12 @@ The server enforces this too, so a late order can't sneak in. He can change the 
 
 Plain HTML, CSS and JS (no build step) on Netlify, with Supabase as the database.
 
+## PIN (privacy)
+- When PG mates enter their wing, flat and number, they also pick a **4-digit PIN**. Their phone remembers it, so daily ordering stays 2 taps.
+- Seeing orders, the wallet and history, ordering, and asking to stop the plan **all need the PIN**. Typing someone's number on another phone shows nothing.
+- **5 wrong PINs lock that number for 15 minutes.** PINs are stored only as hashes, so nobody, not even Sardaarji, can read them.
+- **Forgot PIN?** Sardaarji opens the customer and taps **Reset PIN** (tap twice). The person picks a new PIN the next time they open the app.
+
 ## Leaving the plan
 - A PG mate taps **Stop my monthly plan** at the bottom of their Wallet. Their plan keeps working until Sardaarji settles it.
 - Sardaarji sees **Wants to stop** at the top of Customers. He opens the person and taps **End plan · refund ₹X**, then taps again to confirm. The refund is recorded in their payments.
@@ -83,6 +89,5 @@ netlify.toml          Netlify settings and the /counter shortcut
 ```
 
 ## Known limits for the pilot
-- **No OTP.** Anyone who knows a person's number could open that person's order and wallet page. That's fine for a trial inside one building. Add phone OTP (Supabase supports it) before going wider.
 - **Paused projects.** Free Supabase projects pause after about a week with no use. Daily orders keep it awake.
 - **Opening the site.** PG mates open it from the link in the WhatsApp group. They can also tap "Add to Home screen" so it opens like an app.

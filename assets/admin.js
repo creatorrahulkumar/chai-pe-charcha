@@ -184,7 +184,8 @@ function actions(c, full) {
     ${flag || c.due ? `<a class="btn pri" href="${esc(wa(c.phone, remindMsg(c)))}" target="_blank" rel="noopener">Remind</a>` : ''}
     ${c.due ? `<button class="btn" data-act="collect" data-id="${esc(c.id)}">Got ${rs(c.due)}</button>` : ''}
     ${flag || !has ? `<button class="btn" data-act="renew" data-id="${esc(c.id)}">${has ? 'Renewed' : 'Start plan'} · ${rs(plan())}</button>` : ''}
-    ${has && (full || wantsStop(c)) ? `<button class="btn${S.sure === 'end' + c.id ? ' pri' : ''}" data-act="endplan" data-id="${esc(c.id)}">${endLbl}</button>` : ''}`;
+    ${has && (full || wantsStop(c)) ? `<button class="btn${S.sure === 'end' + c.id ? ' pri' : ''}" data-act="endplan" data-id="${esc(c.id)}">${endLbl}</button>` : ''}
+    ${full && c.has_pin ? `<button class="btn${S.sure === 'pin' + c.id ? ' pri' : ''}" data-act="resetpin" data-id="${esc(c.id)}">${S.sure === 'pin' + c.id ? 'Tap again to reset PIN' : 'Reset PIN'}</button>` : ''}`;
 }
 function peopleView() {
   if (S.cid) return personView();
@@ -208,7 +209,7 @@ function personView() {
   if (!c) { S.cid = null; return peopleView(); }
   const has = c.plan_active && c.plan_start, b = Math.max(bal(c), 0);
   const head = `<button class="link" data-act="back" style="padding:0">← All customers</button>
-    <h2 style="margin-top:6px">${esc(label(c))}</h2><p class="mute" style="margin:-8px 0 12px">${fmtPh(c.phone)}${wantsStop(c) ? ` · <b style="color:var(--bad)">asked to stop on ${fd(String(c.stop_requested_at).slice(0, 10))}</b>` : ''}</p>`;
+    <h2 style="margin-top:6px">${esc(label(c))}</h2><p class="mute" style="margin:-8px 0 12px">${fmtPh(c.phone)} · ${c.pin_locked ? '<b style="color:var(--bad)">PIN locked (too many wrong tries)</b>' : c.has_pin ? 'PIN set' : 'No PIN yet'}${wantsStop(c) ? ` · <b style="color:var(--bad)">asked to stop on ${fd(String(c.stop_requested_at).slice(0, 10))}</b>` : ''}</p>`;
   const planCard = `<div class="card">${has
     ? `<div class="row"><small class="mute">Monthly plan · started ${fd(c.plan_start)}</small><span class="pill${c.days_left <= 3 ? ' bad' : ' p'}">${c.days_left > 0 ? `Renews ${fd(c.renew_on)}` : 'Plan ended'}</span></div>
        <div class="big">${rs(b)}</div><div class="meter"><i style="width:${Math.min(100, c.plan_paid ? c.used / c.plan_paid * 100 : 0)}%"></i></div>
@@ -315,6 +316,14 @@ async function collect(c) {
     await refresh();
   });
 }
+async function resetPin(c) {
+  if (S.sure !== 'pin' + c.id) { S.sure = 'pin' + c.id; render(); setTimeout(() => { if (S.sure === 'pin' + c.id) { S.sure = ''; soft(); } }, 5000); return; }
+  S.sure = '';
+  const { error } = await sb.from('cpc_customers').update({ pin_hash: null, pin_fails: 0, pin_locked_until: null }).eq('id', c.id);
+  if (error) { toast(errMsg(error)); return; }
+  await loadCust(); render();
+  toast(`PIN reset. ${label(c)} can pick a new one next time they open the app.`);
+}
 async function endPlan(c) {
   if (S.sure !== 'end' + c.id) { S.sure = 'end' + c.id; render(); setTimeout(() => { if (S.sure === 'end' + c.id) { S.sure = ''; soft(); } }, 5000); return; }
   S.sure = '';
@@ -383,6 +392,7 @@ document.addEventListener('click', async e => {
   else if (a === 'person') return openPerson(id);
   else if (a === 'back') { S.cid = null; S.pd = null; window.scrollTo(0, 0); }
   else if (a === 'endplan') { const c = custById(id); if (c) return endPlan(c); }
+  else if (a === 'resetpin') { const c = custById(id); if (c) return resetPin(c); }
   else if (a === 'meal') { S.meal = v; S.wcart = {}; }
   else if (a === 'of') S.of = v;
   else if (a === 'inc') S.wcart[id] = (S.wcart[id] || 0) + 1;

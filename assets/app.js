@@ -55,9 +55,25 @@ async function loadBase() {
   }
   S.loading = false;
 }
+const signed = () => !!(me?.phone && me?.pin);
+const saveMe = () => { try { localStorage.setItem(LS, JSON.stringify(me)); } catch (e) {} };
+// Every PG mate call sends the phone number and its PIN. A wrong or reset PIN signs this phone out.
+async function call(fn, args) {
+  const { data, error } = await sb.rpc(fn, { p_phone: me.phone, p_pin: me.pin, ...args });
+  if (error) return { error };
+  if (data && data.error) {
+    if (data.code === 'pin' || data.code === 'login') {
+      me.pin = ''; saveMe(); S.my = null; S.open = {};
+      S.formErr = data.code === 'pin' ? 'Your PIN did not match. Please enter it again.' : 'Please enter your PIN again. If you forgot it, ask Sardaarji to reset it.';
+      if (S.view !== 'me') { S.back = S.view; S.view = 'me'; }
+    }
+    return { error: { message: data.error, code: data.code } };
+  }
+  return { data };
+}
 async function loadMy() {
-  if (!me?.phone) return;
-  const { data, error } = await sb.rpc('cpc_my', { p_phone: me.phone });
+  if (!signed()) return;
+  const { data, error } = await call('cpc_my', {});
   if (!error) S.my = data;
 }
 
@@ -66,7 +82,7 @@ const stepper = (id, q) => q
   ? `<div class="step"><button data-act="dec" data-id="${esc(id)}" aria-label="Remove one">−</button><span>${q}</span><button data-act="inc" data-id="${esc(id)}" aria-label="Add one">+</button></div>`
   : `<button class="add" data-act="inc" data-id="${esc(id)}">Add</button>`;
 const whoRow = () => me?.phone
-  ? `<div class="who"><span class="chip">${esc(me.wing)}-${esc(me.flat)} · ${fmtPh(me.phone)}</span><button class="link" data-act="edit">Edit</button></div>`
+  ? `<div class="who"><span class="chip">${esc(me.wing)}-${esc(me.flat)} · ${fmtPh(me.phone)}</span><button class="link" data-act="edit">${me.pin ? 'Edit' : 'Enter your PIN'}</button></div>`
   : `<div class="who"><button class="link" data-act="edit">Add your wing, flat and number</button></div>`;
 
 function menuView() {
@@ -75,7 +91,7 @@ function menuView() {
   const st = win(S.set, S.meal), nm = Meal(), items = S.menu.filter(forMeal), t = cartTot(), n = cartN();
   const act = (S.my?.today || []).find(o => o.meal === S.meal && o.status < 3);
   const a = allow(), carried = a > cap();
-  const sub = onPlan() ? `Your plan covers ${rs(a)} this ${nm.toLowerCase()}${carried ? ' (with skipped meals)' : ''}` : me?.phone ? 'Pay at the counter' : 'Monthly plan or pay per meal';
+  const sub = onPlan() ? `Your plan covers ${rs(a)} this ${nm.toLowerCase()}${carried ? ' (with skipped meals)' : ''}` : signed() ? 'Pay at the counter' : 'Monthly plan or pay per meal';
   const rep = !n && lastOrder();
   const hero = st === 'open'
     ? { k: `${nm} orders are open`, h: `Order by <span style="white-space:nowrap">${esc(tm(until()))}</span>`, s: sub }
@@ -97,7 +113,7 @@ function menuView() {
 
 function orderView() {
   const list = S.my?.today || [];
-  if (!me?.phone || !list.length) return `<h2>My order</h2><div class="empty"><p>${me?.phone ? 'No order today yet.' : 'Place an order and track it here.'}</p><button class="btn pri" data-act="tab" data-v="menu">See today's menu</button></div>`;
+  if (!signed() || !list.length) return `<h2>My order</h2><div class="empty"><p>${signed() ? 'No order today yet.' : 'Place an order and track it here.'}</p><button class="btn pri" data-act="tab" data-v="menu">See today's menu</button></div>`;
   return `<h2>My order</h2>` + list.map(o => {
     const x = o.status === 9;
     const head = x ? 'Cancelled' : o.status < 2 ? `~${etaMin(o)} min` : o.status === 2 ? (o.mode === 'dine' ? 'Ready to serve' : 'Ready for pickup') : 'Served';
@@ -113,7 +129,7 @@ function orderView() {
 }
 
 function walletView() {
-  if (!me?.phone) return `<h2>My wallet</h2><div class="empty"><p>Add your details to see your plan and meals.</p><button class="btn pri" data-act="edit">Add details</button></div>`;
+  if (!signed()) return `<h2>My wallet</h2><div class="empty"><p>${me?.phone ? 'Enter your PIN to see your plan and meals.' : 'Add your details to see your plan and meals.'}</p><button class="btn pri" data-act="edit">${me?.phone ? 'Enter PIN' : 'Add details'}</button></div>`;
   const m = S.my;
   if (!m) return `<h2>My wallet</h2><div class="empty"><p>Your wallet starts with your first order.</p><button class="btn pri" data-act="tab" data-v="menu">See today's menu</button></div>`;
   const c = m.customer, hasPlan = c.plan_active && c.plan_start, dl = c.days_left;
@@ -174,10 +190,13 @@ function meView() {
     <label class="field">Flat no.<input type="text" name="flat" maxlength="10" placeholder="804" value="${esc(v.flat || '')}" autocapitalize="characters"></label></div>
     <label class="field">Mobile number<div class="ph"><span>+91</span><input type="tel" name="phone" maxlength="14" inputmode="numeric" autocomplete="tel-national" placeholder="8925XXXXXX" value="${esc(v.phone || '')}"></div></label>
     <small class="mute">Sardaarji calls this number when your food is ready.</small>
+    <label class="field">4-digit PIN<input type="password" name="pin" maxlength="4" inputmode="numeric" autocomplete="off" placeholder="••••" class="pin"></label>
+    <small class="mute">New here? Pick any 4 digits. Ordered before? Use the same PIN. It keeps others from seeing your orders.</small>
     <label class="field">Name <span class="mute">(optional)</span><input type="text" name="name" maxlength="40" autocomplete="given-name" value="${esc(v.name || '')}"></label>
     ${S.formErr ? `<p class="err">${esc(S.formErr)}</p>` : ''}
-    <button class="btn pri wide"${S.busy ? ' disabled' : ''}>${S.pending ? (S.busy ? 'Sending…' : 'Save and place order') : 'Save'}</button>
+    <button class="btn pri wide"${S.busy ? ' disabled' : ''}>${S.busy ? 'Checking…' : S.pending ? 'Save and place order' : 'Save'}</button>
     <button type="button" class="btn wide" data-act="cancel">Cancel</button>
+    <p class="note" style="margin-top:14px">Forgot your PIN? Ask Sardaarji to reset it.${v.phone ? ` · <button type="button" class="link" data-act="signout">Sign out on this phone</button>` : ''}</p>
   </form>`;
 }
 
@@ -189,11 +208,10 @@ function render() {
 }
 
 async function place() {
-  if (!me?.phone || !me.wing || !me.flat) { S.pending = true; S.back = 'menu'; S.view = 'me'; render(); return; }
+  if (!signed() || !me.wing || !me.flat) { S.pending = true; S.back = 'menu'; S.view = 'me'; render(); return; }
   if (S.busy || !cartN()) return;
   S.busy = true; render();
-  const { error } = await sb.rpc('cpc_place_order', {
-    p_phone: me.phone, p_name: me.name || '', p_wing: me.wing, p_flat: me.flat,
+  const { error } = await call('cpc_place_order', {
     p_meal: S.meal, p_mode: S.mode, p_items: Object.entries(S.cart).map(([id, qty]) => ({ id, qty }))
   });
   S.busy = false;
@@ -214,7 +232,7 @@ document.addEventListener('click', async e => {
     if (S.open[v]) delete S.open[v];
     else {
       S.open[v] = 'loading'; render();
-      const { data, error } = await sb.rpc('cpc_my_month', { p_phone: me.phone, p_month: v });
+      const { data, error } = await call('cpc_my_month', { p_month: v });
       if (error) { delete S.open[v]; toast(errMsg(error)); } else S.open[v] = data || [];
     }
   }
@@ -224,9 +242,10 @@ document.addEventListener('click', async e => {
   else if (a === 'place') return place();
   else if (a === 'repeat') { const o = lastOrder(); if (o) { S.cart = {}; o.items.forEach(i => { S.cart[i.id] = i.qty; }); } }
   else if (a === 'stopask') S.askStop = true;
+  else if (a === 'signout') { me = null; saveMe(); S.my = null; S.open = {}; S.formErr = ''; S.pending = false; S.view = 'menu'; toast('Signed out on this phone'); }
   else if (a === 'stopno') S.askStop = false;
   else if (a === 'stopyes' || a === 'stopundo') {
-    const { error } = await sb.rpc('cpc_request_stop', { p_phone: me.phone, p_stop: a === 'stopyes' });
+    const { error } = await call('cpc_request_stop', { p_stop: a === 'stopyes' });
     if (error) { toast(errMsg(error)); return; }
     S.askStop = false; await loadMy();
     toast(a === 'stopyes' ? 'Request sent to Sardaarji' : 'Your plan continues');
@@ -238,20 +257,25 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('submit', async e => {
-  if (e.target.id !== 'mef') return;
+  if (e.target.id !== 'mef' || S.busy) return;
   e.preventDefault();
   const f = new FormData(e.target);
   const wing = String(f.get('wing')).trim().toUpperCase(), flat = String(f.get('flat')).trim().toUpperCase();
-  const phone = cleanPh(f.get('phone')), name = String(f.get('name')).trim();
-  if (!wing || !flat) { S.formErr = 'Please add your wing and flat number.'; render(); return; }
-  if (!validPh(phone)) { S.formErr = 'Please enter a valid 10-digit mobile number.'; render(); return; }
+  const phone = cleanPh(f.get('phone')), name = String(f.get('name')).trim(), pin = String(f.get('pin')).trim();
+  const keep = () => { me = { ...(me || {}), wing, flat, phone, name, pin: me?.phone === phone ? me.pin : '' }; };
+  if (!wing || !flat) { keep(); S.formErr = 'Please add your wing and flat number.'; render(); return; }
+  if (!validPh(phone)) { keep(); S.formErr = 'Please enter a valid 10-digit mobile number.'; render(); return; }
+  if (!/^\d{4}$/.test(pin)) { keep(); S.formErr = 'Please enter a 4-digit PIN.'; render(); return; }
+  S.busy = true; S.formErr = ''; render();
+  const { data, error } = await sb.rpc('cpc_login', { p_phone: phone, p_pin: pin, p_name: name, p_wing: wing, p_flat: flat });
+  S.busy = false;
+  if (error || data?.error) { keep(); S.formErr = error ? errMsg(error) : data.error; render(); return; }
   const changed = phone !== me?.phone;
-  me = { wing, flat, phone, name };
-  try { localStorage.setItem(LS, JSON.stringify(me)); } catch (err) {}
-  S.formErr = '';
-  if (changed) { S.my = null; S.open = {}; await loadMy(); }
+  me = { wing, flat, phone, name, pin }; saveMe();
+  if (changed) { S.my = null; S.open = {}; }
+  await loadMy();
   if (S.pending) return place();
-  S.view = S.back; toast('Details saved'); render();
+  S.view = S.back === 'me' ? 'menu' : S.back; toast(data.new_pin ? 'PIN set. Remember it!' : 'Signed in'); render();
 });
 
 (async () => { await Promise.all([loadBase(), loadMy()]); render(); })();

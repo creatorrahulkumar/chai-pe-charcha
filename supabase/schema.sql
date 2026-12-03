@@ -55,6 +55,13 @@ create table if not exists cpc_customers (
   created_at  timestamptz not null default now()
 );
 alter table cpc_customers add column if not exists stop_requested_at timestamptz;
+alter table cpc_customers add column if not exists pin_hash text;             -- bcrypt hash of the 4-digit PIN, never the PIN itself
+alter table cpc_customers add column if not exists pin_fails int not null default 0;
+alter table cpc_customers add column if not exists pin_locked_until timestamptz;
+
+-- PINs are hashed with pgcrypto (already installed in Supabase's "extensions" schema)
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 
 create table if not exists cpc_orders (
   id          bigint generated always as identity primary key,
@@ -213,20 +220,75 @@ begin
 end $$;
 
 -- ---------- Functions the PG mate app calls ----------
-create or replace function cpc_place_order(p_phone text, p_name text, p_wing text, p_flat text,
-                                           p_meal text, p_mode text, p_items jsonb)
+-- Every one of them needs the phone number AND its 4-digit PIN.
+-- Remove the older versions that only needed the phone number.
+drop function if exists cpc_place_order(text, text, text, text, text, text, jsonb);
+drop function if exists cpc_my(text);
+drop function if exists cpc_my_month(text, text);
+drop function if exists cpc_request_stop(text, boolean);
+
+-- 'ok', or an error object for the app. 5 wrong PINs lock the number for 15 minutes.
+-- (Returns instead of raising, so the wrong-PIN count is saved.)
+create or replace function cpc__check_pin(p_phone text, p_pin text)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare v_id uuid; v_open int; o cpc_orders; s cpc_settings; v_until timestamptz;
+declare c cpc_customers;
 begin
+  select * into c from cpc_customers where phone = cpc__clean_phone(p_phone) for update;
+  if not found or c.pin_hash is null then
+    return jsonb_build_object('error', 'Please add your details and pick a PIN first', 'code', 'login');
+  end if;
+  if c.pin_locked_until is not null and c.pin_locked_until > now() then
+    return jsonb_build_object('error', format('Too many wrong PINs. Try again in %s min', ceil(extract(epoch from c.pin_locked_until - now()) / 60)), 'code', 'locked');
+  end if;
+  if extensions.crypt(coalesce(p_pin, ''), c.pin_hash) = c.pin_hash then
+    if c.pin_fails > 0 or c.pin_locked_until is not null then
+      update cpc_customers set pin_fails = 0, pin_locked_until = null where id = c.id;
+    end if;
+    return jsonb_build_object('ok', true, 'id', c.id);
+  end if;
+  if c.pin_fails + 1 >= 5 then
+    update cpc_customers set pin_fails = 0, pin_locked_until = now() + interval '15 minutes' where id = c.id;
+    return jsonb_build_object('error', 'Too many wrong PINs. Try again in 15 min', 'code', 'locked');
+  end if;
+  update cpc_customers set pin_fails = pin_fails + 1 where id = c.id;
+  return jsonb_build_object('error', 'Wrong PIN', 'code', 'pin');
+end $$;
+
+-- Sign in on a phone. New number (or PIN reset by Sardaarji): this PIN becomes theirs.
+-- Known number: the PIN must match, then their wing / flat / name are updated.
+create or replace function cpc_login(p_phone text, p_pin text, p_name text, p_wing text, p_flat text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare c cpc_customers; v jsonb;
+begin
+  if coalesce(p_pin, '') !~ '^[0-9]{4}$' then
+    return jsonb_build_object('error', 'PIN must be 4 digits', 'code', 'form');
+  end if;
+  if coalesce(trim(p_wing), '') = '' or coalesce(trim(p_flat), '') = '' then
+    return jsonb_build_object('error', 'Please add your wing and flat number', 'code', 'form');
+  end if;
+  select * into c from cpc_customers where phone = cpc__clean_phone(p_phone);
+  if found and c.pin_hash is not null then
+    v := cpc__check_pin(p_phone, p_pin);
+    if v ? 'error' then return v; end if;
+  end if;
+  perform cpc__upsert_customer(p_phone, p_name, p_wing, p_flat);
+  update cpc_customers set pin_hash = extensions.crypt(p_pin, extensions.gen_salt('bf', 6)), pin_fails = 0, pin_locked_until = null
+   where phone = cpc__clean_phone(p_phone) and pin_hash is null;
+  return jsonb_build_object('ok', true, 'new_pin', found);
+end $$;
+
+create or replace function cpc_place_order(p_phone text, p_pin text, p_meal text, p_mode text, p_items jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v jsonb; v_id uuid; v_open int; o cpc_orders; s cpc_settings; v_until timestamptz;
+begin
+  v := cpc__check_pin(p_phone, p_pin);
+  if v ? 'error' then return v; end if;
+  v_id := (v->>'id')::uuid;
   select * into s from cpc_settings where id = 1;
   v_until := case when p_meal = 'lunch' then s.lunch_until else s.dinner_until end;
   if v_until is null or now() >= v_until then
     raise exception '% orders are closed right now', initcap(coalesce(p_meal, 'These'));
   end if;
-  if coalesce(trim(p_wing), '') = '' or coalesce(trim(p_flat), '') = '' then
-    raise exception 'Please add your wing and flat number';
-  end if;
-  v_id := cpc__upsert_customer(p_phone, p_name, p_wing, p_flat);
   select count(*) into v_open from cpc_orders
    where customer_id = v_id and day = cpc__today() and status in (0, 1);
   if v_open >= 3 then
@@ -236,12 +298,13 @@ begin
   return to_jsonb(o);
 end $$;
 
-create or replace function cpc_my(p_phone text)
-returns jsonb language plpgsql stable security definer set search_path = public as $$
-declare c cpc_customers; s cpc_settings; v_used int := 0; v_due int := 0; v_from date;
+create or replace function cpc_my(p_phone text, p_pin text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v jsonb; c cpc_customers; s cpc_settings; v_used int := 0; v_due int := 0; v_from date;
 begin
-  select * into c from cpc_customers where phone = cpc__clean_phone(p_phone);
-  if not found then return null; end if;
+  v := cpc__check_pin(p_phone, p_pin);
+  if v ? 'error' then return v; end if;
+  select * into c from cpc_customers where id = (v->>'id')::uuid;
   select * into s from cpc_settings where id = 1;
   v_from := coalesce(c.plan_start, cpc__today() - 30);   -- current plan month (or last 30 days)
   if c.plan_start is not null then
@@ -289,12 +352,13 @@ begin
   );
 end $$;
 
-create or replace function cpc_my_month(p_phone text, p_month text)
-returns jsonb language plpgsql stable security definer set search_path = public as $$
-declare c cpc_customers;
+create or replace function cpc_my_month(p_phone text, p_pin text, p_month text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v jsonb; c cpc_customers;
 begin
-  select * into c from cpc_customers where phone = cpc__clean_phone(p_phone);
-  if not found then return '[]'::jsonb; end if;
+  v := cpc__check_pin(p_phone, p_pin);
+  if v ? 'error' then return v; end if;
+  select * into c from cpc_customers where id = (v->>'id')::uuid;
   return coalesce((
     select jsonb_agg(jsonb_build_object(
       'day', o.day, 'meal', o.meal, 'items', o.items, 'total', o.total, 'covered', o.covered,
@@ -306,13 +370,16 @@ begin
 end $$;
 
 -- PG mate asks to leave the monthly plan (or takes the request back). Sardaarji settles it at the counter.
-create or replace function cpc_request_stop(p_phone text, p_stop boolean)
-returns boolean language plpgsql security definer set search_path = public as $$
+create or replace function cpc_request_stop(p_phone text, p_pin text, p_stop boolean)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v jsonb;
 begin
+  v := cpc__check_pin(p_phone, p_pin);
+  if v ? 'error' then return v; end if;
   update cpc_customers
      set stop_requested_at = case when p_stop then now() else null end
-   where phone = cpc__clean_phone(p_phone) and (plan_active or not p_stop);
-  return found;
+   where id = (v->>'id')::uuid and (plan_active or not p_stop);
+  return jsonb_build_object('ok', found);
 end $$;
 
 -- ---------- Functions the Sardaarji counter calls ----------
@@ -355,6 +422,7 @@ begin
   select coalesce(jsonb_agg(to_jsonb(t) order by t.wing, t.flat, t.name), '[]'::jsonb) into v
   from (
     select c.id, c.name, c.phone, c.wing, c.flat, c.plan_active, c.plan_start, c.plan_paid, c.stop_requested_at,
+      (c.pin_hash is not null) as has_pin, (c.pin_locked_until > now()) as pin_locked,
       cpc__allowance(c.id, 'lunch') as allow_lunch, cpc__allowance(c.id, 'dinner') as allow_dinner,
       coalesce((select sum(o.covered) from cpc_orders o
                  where o.customer_id = c.id and o.status <> 9 and c.plan_start is not null and o.day >= c.plan_start), 0)::int as used,
@@ -371,10 +439,12 @@ end $$;
 revoke all on function cpc__upsert_customer(text, text, text, text) from public, anon, authenticated;
 revoke all on function cpc__create_order(uuid, text, text, jsonb, int) from public, anon, authenticated;
 revoke all on function cpc__allowance(uuid, text) from public, anon, authenticated;
-grant execute on function cpc_request_stop(text, boolean) to anon, authenticated;
-grant execute on function cpc_place_order(text, text, text, text, text, text, jsonb) to anon, authenticated;
-grant execute on function cpc_my(text) to anon, authenticated;
-grant execute on function cpc_my_month(text, text) to anon, authenticated;
+revoke all on function cpc__check_pin(text, text) from public, anon, authenticated;
+grant execute on function cpc_login(text, text, text, text, text) to anon, authenticated;
+grant execute on function cpc_request_stop(text, text, boolean) to anon, authenticated;
+grant execute on function cpc_place_order(text, text, text, text, jsonb) to anon, authenticated;
+grant execute on function cpc_my(text, text) to anon, authenticated;
+grant execute on function cpc_my_month(text, text, text) to anon, authenticated;
 revoke all on function cpc_admin_window(text, text) from public, anon;
 grant execute on function cpc_admin_window(text, text) to authenticated;
 grant execute on function cpc_is_admin() to anon, authenticated;

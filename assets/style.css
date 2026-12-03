@@ -120,3 +120,4 @@ nav em{font-style:normal;background:var(--tur);color:#2a1800;border-radius:99px;
 .pbtn{display:block;width:100%;text-align:left;background:none;border:0;padding:0;color:inherit}
 .pbtn .row{margin-bottom:2px}
 .pbtn .meter{display:block}
+.pin{letter-spacing:.5em;font-size:20px!important}
