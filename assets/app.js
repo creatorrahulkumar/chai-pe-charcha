@@ -168,6 +168,11 @@ function logList(list) {
   const days = [...new Set(list.map(o => o.day))];
   return days.map(d => `<p class="day">${fdw(d)}</p><ul class="log">${list.filter(o => o.day === d).map(logRow).join('')}</ul>`).join('');
 }
+const afterStart = (c, day, meal) => {
+  if (!c.plan_started_at) return true;
+  const [h, mi] = String(S.set?.[meal + '_close'] || '23:59').split(':').map(Number), [Y, M, D] = day.split('-').map(Number);
+  return new Date(Y, M - 1, D, h, mi) > new Date(c.plan_started_at);
+};
 // Plan month, day by day, with skipped lunches and dinners marked
 function planLog(m) {
   const start = m.customer.plan_start, t = today(), days = [];
@@ -177,7 +182,7 @@ function planLog(m) {
     const rows = ['lunch', 'dinner'].flatMap(ml => {
       const os = m.log.filter(o => o.day === day && o.meal === ml);
       if (os.length) return os.map(logRow);
-      if (day < t) { skipped++; return [`<li class="skip"><span><b class="ml">${ML(ml)}</b>Skipped</span><span class="r">${m.carry_forward ? `+${rs(cap())} carried` : ''}</span></li>`]; }
+      if (day < t && afterStart(m.customer, day, ml)) { skipped++; return [`<li class="skip"><span><b class="ml">${ML(ml)}</b>Skipped</span><span class="r">${m.carry_forward ? `+${rs(cap())} carried` : ''}</span></li>`]; }
       return [];
     });
     return rows.length ? `<p class="day">${fdw(day)}</p><ul class="log">${rows.join('')}</ul>` : '';

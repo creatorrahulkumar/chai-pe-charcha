@@ -55,6 +55,7 @@ create table if not exists cpc_customers (
   created_at  timestamptz not null default now()
 );
 alter table cpc_customers add column if not exists stop_requested_at timestamptz;
+alter table cpc_customers add column if not exists plan_started_at timestamptz;   -- exact moment the plan started (meals before it never count as skipped)
 alter table cpc_customers add column if not exists pin_hash text;             -- bcrypt hash of the 4-digit PIN, never the PIN itself
 alter table cpc_customers add column if not exists pin_fails int not null default 0;
 alter table cpc_customers add column if not exists pin_locked_until timestamptz;
@@ -163,7 +164,7 @@ end $$;
 -- Never more than what is left of the plan money.
 create or replace function cpc__allowance(p_cust uuid, p_meal text)
 returns int language plpgsql stable security definer set search_path = public as $$
-declare s cpc_settings; c cpc_customers; v_used int; v_meal int; v_allow int;
+declare s cpc_settings; c cpc_customers; v_used int; v_meal int; v_allow int; v_slots int;
 begin
   select * into s from cpc_settings where id = 1;
   select * into c from cpc_customers where id = p_cust;
@@ -173,7 +174,16 @@ begin
   select coalesce(sum(covered), 0) into v_used
     from cpc_orders where customer_id = c.id and status <> 9 and day >= c.plan_start;
   if s.carry_forward then
-    v_allow := s.meal_cap * (2 * (cpc__today() - c.plan_start) + case when p_meal = 'lunch' then 1 else 2 end) - v_used;
+    -- Meals that count: this meal, plus every earlier lunch / dinner whose order window has
+    -- already closed (so it really was skipped or eaten) and that closed after the plan started.
+    -- Future meals never count, so nothing is borrowed from meals that haven't happened yet.
+    select count(*) into v_slots
+      from generate_series(c.plan_start, cpc__today(), interval '1 day') g(d),
+           (values (1, s.lunch_close), (2, s.dinner_close)) m(ord, cl)
+     where (g.d::date = cpc__today() and m.ord = case when p_meal = 'lunch' then 1 else 2 end)
+        or (((g.d::date + m.cl) at time zone 'Asia/Kolkata') <= now()
+            and ((g.d::date + m.cl) at time zone 'Asia/Kolkata') > coalesce(c.plan_started_at, '-infinity'::timestamptz));
+    v_allow := s.meal_cap * v_slots - v_used;
   else
     select coalesce(sum(covered), 0) into v_meal
       from cpc_orders where customer_id = c.id and status <> 9 and day = cpc__today() and meal = p_meal;
@@ -318,7 +328,7 @@ begin
     'customer', jsonb_build_object(
       'name', c.name, 'wing', c.wing, 'flat', c.flat, 'phone', c.phone,
       'plan_active', c.plan_active, 'plan_start', c.plan_start, 'plan_paid', c.plan_paid,
-      'stop_requested_at', c.stop_requested_at,
+      'stop_requested_at', c.stop_requested_at, 'plan_started_at', c.plan_started_at,
       'renew_on', c.plan_start + s.plan_days,
       'days_left', case when c.plan_start is null then null else (c.plan_start + s.plan_days) - cpc__today() end),
     'used', v_used,
@@ -439,7 +449,7 @@ begin
   select * into s from cpc_settings where id = 1;
   select coalesce(jsonb_agg(to_jsonb(t) order by t.wing, t.flat, t.name), '[]'::jsonb) into v
   from (
-    select c.id, c.name, c.phone, c.wing, c.flat, c.plan_active, c.plan_start, c.plan_paid, c.stop_requested_at,
+    select c.id, c.name, c.phone, c.wing, c.flat, c.plan_active, c.plan_start, c.plan_started_at, c.plan_paid, c.stop_requested_at,
       (c.pin_hash is not null) as has_pin, (c.pin_locked_until > now()) as pin_locked,
       cpc__allowance(c.id, 'lunch') as allow_lunch, cpc__allowance(c.id, 'dinner') as allow_dinner,
       coalesce((select sum(o.covered) from cpc_orders o

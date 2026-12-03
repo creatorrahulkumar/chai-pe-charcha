@@ -226,13 +226,18 @@ function personView() {
   os.forEach(o => o.items.forEach(i => { fav[i.name] = (fav[i.name] || 0) + i.qty; }));
   const top = Object.entries(fav).sort((x, y) => y[1] - x[1])[0];
   let skipped = 0;
-  if (has) for (let d = new Date(c.plan_start + 'T00:00'); dkey(d) < today(); d.setDate(d.getDate() + 1)) ['lunch', 'dinner'].forEach(m => { if (!os.some(o => o.day === dkey(d) && o.meal === m)) skipped++; });
+  if (has) for (let d = new Date(c.plan_start + 'T00:00'); dkey(d) < today(); d.setDate(d.getDate() + 1)) ['lunch', 'dinner'].forEach(m => { if (slotAfterStart(c, dkey(d), m) && !os.some(o => o.day === dkey(d) && o.meal === m)) skipped++; });
   const days = [...new Set(os.map(o => o.day))];
   return head + planCard + `<div class="stats" style="margin:0 0 6px"><div><small>${has ? 'Meals this plan' : 'Meals, 30 days'}</small><b>${inPlan.length}</b></div><div><small>${has ? 'Skipped' : 'Avg meal'}</small><b>${has ? skipped : rs(inPlan.length ? spent / inPlan.length : 0)}</b></div><div><small>Favourite</small><b style="font-size:14px;white-space:normal">${top ? esc(top[0]) : '–'}</b></div></div>
   <h2 style="margin-top:18px">Meals</h2>
   ${days.length ? days.map(d => `<p class="day">${fdw(d)}</p><ul class="log">${os.filter(o => o.day === d).map(o => `<li><span><b class="ml">${ML(o.meal)}</b>${itTxt(o.items)} <small class="mute">· ${o.mode === 'dine' ? 'dine-in' : 'parcel'}</small></span><span class="r">${rs(o.total)}${o.extra ? `<br><small style="color:${o.extra_paid ? 'var(--ok)' : 'var(--bad)'}">+${rs(o.extra)} ${o.extra_paid ? 'paid' : 'due'}</small>` : ''}</span></li>`).join('')}</ul>`).join('') : '<p class="empty">No meals yet.</p>'}
   ${S.pd.pays.length ? `<h2 style="margin-top:22px">Payments</h2><ul class="log">${S.pd.pays.map(p => `<li><span>${fdw(localDay(p.created_at))} · ${p.kind === 'plan' ? 'Monthly plan' : p.kind === 'refund' ? 'Refund' : 'Extra'}</span><span class="r" style="color:${p.amount < 0 ? 'var(--bad)' : 'var(--ok)'}">${p.amount < 0 ? '−' : '+'}${rs(Math.abs(p.amount))}</span></li>`).join('')}</ul>` : ''}`;
 }
+const slotAfterStart = (c, day, meal) => {
+  if (!c.plan_started_at) return true;
+  const [h, m] = String(S.set?.[meal + '_close'] || '23:59').split(':').map(Number), [Y, M, D] = day.split('-').map(Number);
+  return new Date(Y, M - 1, D, h, m) > new Date(c.plan_started_at);
+};
 const dkey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const localDay = t => dkey(new Date(t));
 const monthAgo = () => { const d = new Date(); d.setDate(d.getDate() - 30); return dkey(d); };
@@ -343,8 +348,8 @@ async function endPlan(c) {
   });
 }
 async function renew(c) {
-  const prev = { plan_active: c.plan_active, plan_start: c.plan_start, plan_paid: c.plan_paid };
-  const { error } = await sb.from('cpc_customers').update({ plan_active: true, plan_start: today(), plan_paid: plan(), stop_requested_at: null }).eq('id', c.id);
+  const prev = { plan_active: c.plan_active, plan_start: c.plan_start, plan_started_at: c.plan_started_at ?? null, plan_paid: c.plan_paid };
+  const { error } = await sb.from('cpc_customers').update({ plan_active: true, plan_start: today(), plan_started_at: new Date().toISOString(), plan_paid: plan(), stop_requested_at: null }).eq('id', c.id);
   if (error) { toast(errMsg(error)); return; }
   const pay = await sb.from('cpc_payments').insert({ customer_id: c.id, kind: 'plan', amount: plan() }).select('id').single();
   await loadCust(); render();
