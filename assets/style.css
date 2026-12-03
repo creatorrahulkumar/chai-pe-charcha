@@ -13,6 +13,7 @@ header{background:var(--mar);color:#fff;padding:14px 16px;padding-top:max(14px,e
 .brand small{display:block;font-size:12px;opacity:.8;margin-top:2px}
 .hact{margin-left:auto}
 .hbtn{border:1px solid #fff8;background:none;color:#fff;border-radius:10px;padding:6px 12px;font-weight:600;min-height:40px}
+a.hbtn{display:inline-flex;align-items:center;text-decoration:none;font-size:14px}
 main{padding:16px}
 h2{font:700 22px/1.1 'Baloo 2',sans-serif;margin:4px 0 12px}
 .mute{color:var(--mute)}small{font-size:13px}
