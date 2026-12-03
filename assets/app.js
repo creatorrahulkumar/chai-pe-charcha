@@ -1,6 +1,6 @@
 // PG mate app: menu, order tracking, wallet.
 {
-const { sb, dk, fdw, today, esc, rs, fd, tm, ft, win, monthName, toast, KUL, itTxt, mealNow, fmtPh, cleanPh, validPh, errMsg, missing } = CPC;
+const { sb, dk, fdw, syncClock, today, esc, rs, fd, tm, ft, win, monthName, toast, KUL, itTxt, mealNow, fmtPh, cleanPh, validPh, errMsg, missing } = CPC;
 const main = document.getElementById('main'), nav = document.getElementById('nav');
 
 if (!sb) { main.innerHTML = missing; } else {
@@ -19,7 +19,7 @@ function autoMeal() {
   if (S.picked || !S.set) return;
   if (win(S.set, S.meal) !== 'open' && win(S.set, other()) === 'open') { S.meal = other(); S.cart = {}; }
 }
-async function loadSet() { const { data } = await sb.from('cpc_settings').select('*').single(); if (data) { S.set = data; autoMeal(); } }
+async function loadSet() { const [{ data }] = await Promise.all([sb.from('cpc_settings').select('*').single(), syncClock()]); if (data) { S.set = data; autoMeal(); } }
 const forMeal = m => m.meal === 'both' || m.meal === S.meal;
 const item = id => S.menu.find(m => m.id === id);
 const cartTot = () => Object.entries(S.cart).reduce((s, [id, q]) => s + (item(id)?.price || 0) * q, 0);
@@ -131,7 +131,7 @@ function orderView() {
 function walletView() {
   if (!signed()) return `<h2>My wallet</h2><div class="empty"><p>${me?.phone ? 'Enter your PIN to see your plan and meals.' : 'Add your details to see your plan and meals.'}</p><button class="btn pri" data-act="edit">${me?.phone ? 'Enter PIN' : 'Add details'}</button></div>`;
   const m = S.my;
-  if (!m) return `<h2>My wallet</h2><div class="empty"><p>Your wallet starts with your first order.</p><button class="btn pri" data-act="tab" data-v="menu">See today's menu</button></div>`;
+  if (!m) return `<h2>My wallet</h2><div class="empty"><p>Your wallet starts with your first order.</p><button class="btn pri" data-act="tab" data-v="menu">See today's menu</button></div><p class="note"><button class="link" data-act="signout">Sign out on this phone</button></p>`;
   const c = m.customer, hasPlan = c.plan_active && c.plan_start, dl = c.days_left;
   const live = hasPlan && dl > 0;
   const stopBox = !live ? '' : c.stop_requested_at
@@ -158,7 +158,8 @@ function walletView() {
   ${(m.months || []).length ? `<h2 style="margin-top:24px">Earlier months</h2>${m.months.map(x => `<button class="mbtn" data-act="month" data-v="${esc(x.month)}" aria-expanded="${!!S.open[x.month]}">
       <span><b>${monthName(x.month)}</b><small class="mute">${x.meals} meal${x.meals > 1 ? 's' : ''}${x.covered ? ` · ${rs(x.covered)} from plan` : ''}</small></span>
       <span class="r"><b>${rs(x.total)}</b>${x.extra ? `<small style="color:${x.due ? 'var(--bad)' : 'var(--ok)'}">${rs(x.extra)} extra · ${x.due ? rs(x.due) + ' due' : 'paid'}</small>` : ''}</span></button>
-      ${S.open[x.month] === 'loading' ? '<p class="mute" style="font-size:14px">Loading…</p>' : Array.isArray(S.open[x.month]) ? logList(S.open[x.month]) : ''}`).join('')}` : ''}`;
+      ${S.open[x.month] === 'loading' ? '<p class="mute" style="font-size:14px">Loading…</p>' : Array.isArray(S.open[x.month]) ? logList(S.open[x.month]) : ''}`).join('')}` : ''}
+  <p class="note">Signed in as ${esc(me.wing)}-${esc(me.flat)} · ${fmtPh(me.phone)}<br><button class="link" data-act="signout">Sign out on this phone</button></p>`;
 }
 const logRow = o => `<li><span><b class="ml">${ML(o.meal)}</b>${itTxt(o.items)}${o.status < 3 ? ' <small class="mute">(in progress)</small>' : ''}</span><span class="r">${rs(o.total)}${o.extra ? `<br><small style="color:${o.extra_paid ? 'var(--ok)' : 'var(--bad)'}">+${rs(o.extra)} ${o.extra_paid ? 'paid' : 'due'}</small>` : ''}</span></li>`;
 function logList(list) {
@@ -278,7 +279,7 @@ document.addEventListener('submit', async e => {
   S.view = S.back === 'me' ? 'menu' : S.back; toast(data.new_pin ? 'PIN set. Remember it!' : 'Signed in'); render();
 });
 
-(async () => { await Promise.all([loadBase(), loadMy()]); render(); })();
+(async () => { await Promise.all([loadBase(), loadMy(), syncClock()]); autoMeal(); render(); })();
 setInterval(async () => {
   if (document.visibilityState !== 'visible' || S.view === 'me' || S.busy) return;
   await Promise.all([loadSet(), loadMy()]); if (S.view !== 'me' && !S.busy) render();

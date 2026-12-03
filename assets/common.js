@@ -24,14 +24,24 @@ window.CPC = (() => {
   // '13:30:00' -> '1:30 pm'
   const ft = t => { if (!t) return ''; const [h, m] = String(t).split(':').map(Number); const d = new Date(); d.setHours(h, m, 0, 0); return d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }); };
   // Ordering window for a meal: 'open', 'closed' (was open earlier today) or 'soon' (not opened yet today)
+  // Phone clocks drift. Measure the gap to the server once in a while and use server time for open / closed.
+  let skew = 0;
+  const nowMs = () => Date.now() + skew;
+  async function syncClock() {
+    if (!sb) return;
+    try {
+      const t0 = Date.now(), { data } = await sb.rpc('cpc_now'), t1 = Date.now();
+      if (data) skew = new Date(data).getTime() - (t0 + t1) / 2;
+    } catch (e) {}
+  }
   const win = (set, meal) => {
     const u = set?.[meal + '_until']; if (!u) return 'soon';
-    const d = new Date(u); if (d > new Date()) return 'open';
+    const d = new Date(u); if (d.getTime() > nowMs()) return 'open';
     return dk(d) === today() ? 'closed' : 'soon';
   };
   const pastClose = (set, meal) => {
     const t = set?.[meal + '_close']; if (!t) return false;
-    const [h, m] = String(t).split(':').map(Number); const d = new Date(); d.setHours(h, m, 0, 0); return d <= new Date();
+    const [h, m] = String(t).split(':').map(Number); const d = new Date(); d.setHours(h, m, 0, 0); return d.getTime() <= nowMs();
   };
   // 'Today', 'Yesterday' or 'Wed, 3 Dec'
   const fdw = s => {
@@ -55,5 +65,5 @@ window.CPC = (() => {
 
   const missing = `<div class="card login">${KUL}<h2 style="text-align:center">Almost there</h2><p class="mute" style="text-align:center">Add your Supabase URL and key in <b>assets/config.js</b>, then reload. The README has the steps.</p></div>`;
 
-  return { CFG, sb, dk, fdw, today, esc, ft, win, pastClose, monthName, rs, fd, tm, mealNow, itTxt, itPlain, fmtPh, cleanPh, validPh, wa, errMsg, toast, KUL, missing };
+  return { CFG, sb, dk, fdw, syncClock, nowMs, today, esc, ft, win, pastClose, monthName, rs, fd, tm, mealNow, itTxt, itPlain, fmtPh, cleanPh, validPh, wa, errMsg, toast, KUL, missing };
 })();

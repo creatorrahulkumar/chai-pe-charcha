@@ -1,6 +1,6 @@
 // Sardaarji counter: live orders, menu, customers and dues, walk-in meals.
 {
-const { CFG, sb, fdw, esc, rs, fd, tm, ft, win, pastClose, today, toast, KUL, itTxt, itPlain, mealNow, fmtPh, cleanPh, validPh, wa, errMsg, missing } = CPC;
+const { CFG, sb, fdw, syncClock, esc, rs, fd, tm, ft, win, pastClose, today, toast, KUL, itTxt, itPlain, mealNow, fmtPh, cleanPh, validPh, wa, errMsg, missing } = CPC;
 const main = document.getElementById('main'), nav = document.getElementById('nav'), hact = document.getElementById('hact');
 
 if (!sb) { main.innerHTML = missing; nav.hidden = true; } else {
@@ -34,7 +34,7 @@ async function loadOrders() {
 }
 async function loadMenu() { const { data } = await sb.from('cpc_menu').select('*').order('sort').order('name'); if (data) S.menu = data; }
 async function loadCust() { const { data } = await sb.rpc('cpc_admin_customers'); if (data) S.cust = data; }
-async function loadSet() { const { data } = await sb.from('cpc_settings').select('*').single(); if (data) S.set = data; }
+async function loadSet() { const [{ data }] = await Promise.all([sb.from('cpc_settings').select('*').single(), syncClock()]); if (data) S.set = data; }
 async function refresh() { await Promise.all([loadOrders(), loadCust(), loadSet()]); soft(); }
 const soft = () => { const a = document.activeElement; if (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) return; render(); };
 
@@ -371,7 +371,7 @@ async function setWin(action) {
   const { data, error } = await sb.rpc('cpc_admin_window', { p_meal: S.meal, p_action: action });
   S.busy = false;
   if (error || !data) { toast(errMsg(error)); render(); return; }
-  S.set = data; render();
+  await syncClock(); S.set = data; render();
   const u = tm(data[S.meal + '_until']);
   toast(action === 'stop' ? `${Meal()} orders stopped` : action === 'extend' ? `Open till ${u}` : `${Meal()} orders are open till ${u}. Now post the menu.`);
 }

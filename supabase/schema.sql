@@ -382,6 +382,9 @@ begin
   return jsonb_build_object('ok', found);
 end $$;
 
+-- Server clock, so phones with a wrong clock still show open / closed correctly
+create or replace function cpc_now() returns timestamptz language sql stable as $$ select now() $$;
+
 -- ---------- Functions the Sardaarji counter calls ----------
 -- Open / stop / extend ordering for a meal. Opening sets it to close automatically at the cutoff.
 create or replace function cpc_admin_window(p_meal text, p_action text)
@@ -448,6 +451,7 @@ grant execute on function cpc_my_month(text, text, text) to anon, authenticated;
 revoke all on function cpc_admin_window(text, text) from public, anon;
 grant execute on function cpc_admin_window(text, text) to authenticated;
 grant execute on function cpc_is_admin() to anon, authenticated;
+grant execute on function cpc_now() to anon, authenticated;
 revoke all on function cpc_admin_walkin(text, text, text, text, text, jsonb) from public, anon;
 revoke all on function cpc_admin_customers() from public, anon;
 grant execute on function cpc_admin_walkin(text, text, text, text, text, jsonb) to authenticated;
