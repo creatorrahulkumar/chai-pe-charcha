@@ -2,7 +2,8 @@
 window.CPC = (() => {
   const CFG = window.CPC_CONFIG || {};
   const ready = CFG.supabaseUrl && !CFG.supabaseUrl.includes('YOUR-') && window.supabase;
-  const sb = ready ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey) : null;
+  const baseUrl = ready ? String(CFG.supabaseUrl).trim().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '') : '';
+  const sb = ready ? window.supabase.createClient(baseUrl, String(CFG.supabaseAnonKey).trim()) : null;
 
   const pad = n => String(n).padStart(2, '0');
   const dk = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

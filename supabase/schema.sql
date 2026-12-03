@@ -342,6 +342,14 @@ revoke all on function cpc_admin_customers() from public, anon;
 grant execute on function cpc_admin_walkin(text, text, text, text, text, jsonb) to authenticated;
 grant execute on function cpc_admin_customers() to authenticated;
 
+-- ---------- Table permissions ----------
+-- Newer Supabase projects don't grant these automatically. The RLS policies above still decide which rows each role can touch.
+grant usage on schema public to anon, authenticated;
+grant select on cpc_menu, cpc_settings to anon, authenticated;
+grant select, insert, update, delete on cpc_menu, cpc_customers, cpc_orders, cpc_payments to authenticated;
+grant update on cpc_settings to authenticated;
+grant select on cpc_admins to authenticated;
+
 -- ---------- Live updates for the counter ----------
 do $$ begin
   alter publication supabase_realtime add table cpc_orders;
