@@ -1,0 +1,79 @@
+# Chai pe Charcha
+
+Ordering and monthly-plan tracking for the Chai pe Charcha canteen.
+
+- **PG mates** (`/`) see the menu, order in two taps, track their order with an ETA, and check their plan wallet. They enter wing, flat and mobile number once. Name is optional. The details are saved on their phone.
+- **PG mates** also see their full history: every meal of the current plan month, plus one line for each earlier month that opens to show the orders.
+- **Sardaarji** (`/sardaarji`, or `/counter`) logs in with a password. He gets a live orders board with a ding for each new order, one-tap Call and WhatsApp buttons, a menu on/off switch, customer dues and renewals, and walk-in logging.
+
+## Ordering windows
+
+Ordering is **closed until Sardaarji opens it**. Before that, PG mates see "Lunch menu isn't out yet · usually around 12:00 pm".
+1. On the Orders tab he taps **Open lunch orders** (or **Open dinner orders**), then **Post menu on WhatsApp**.
+2. Orders **close by themselves** at the cutoff (1:30 pm lunch, 9:30 pm dinner).
+3. **Stop orders** closes it early (for example, if the food runs out). **+30 min** keeps it open longer.
+
+The server enforces this too, so a late order can't sneak in. He can change the timings in the **Menu** tab → Timings. Walk-in meals he logs himself are always allowed.
+
+Plain HTML, CSS and JS (no build step) on Netlify, with Supabase as the database.
+
+## The money rule
+
+- The monthly plan (₹3,300 for 30 days) covers up to **₹100 per meal** (per person, per lunch or dinner, per day).
+- Anything above that is **extra due**, to be paid at the counter. For pay-per-meal customers, the whole bill is extra due.
+- Prices are always taken from the menu in the database, never from the phone.
+- Cancelled orders are never charged.
+
+You can change the cap, the plan price, the plan length and the ETA timings in Supabase → Table Editor → `cpc_settings`. Order timings can be changed from the counter itself.
+
+## Setup (about 15 minutes)
+
+### 1. Database (Supabase)
+1. Open your Supabase project → **SQL Editor** → New query. Paste in all of `supabase/schema.sql` and click **Run**.
+   Every table starts with `cpc_`, so your other app's tables aren't touched.
+2. **Authentication → Sign In / Providers → Email**: turn it on. Your Google login for the other app stays on.
+3. **Authentication → Users → Add user → Create new user**
+   - Email: `sardaarji@chaipecharcha.in` (or any email, as long as it matches `assets/config.js`)
+   - Password: the counter password Sardaarji will type
+   - Tick **Auto Confirm User**
+4. Back in the SQL Editor, run:
+   ```sql
+   insert into cpc_admins select id from auth.users where email = 'sardaarji@chaipecharcha.in';
+   ```
+   Only accounts in `cpc_admins` can open the counter. Google users from your other app can't open it.
+
+### 2. Config
+Open **Project Settings → API**. Copy the **Project URL** and the **anon** (or **publishable**) key into `assets/config.js`.
+This key is meant to be public. The database rules protect the data.
+
+### 3. GitHub and Netlify
+```bash
+git init && git add . && git commit -m "Chai pe Charcha v1"
+git branch -M main
+git remote add origin https://github.com/<your-username>/chai-pe-charcha.git
+git push -u origin main
+```
+In Netlify: **Add new site → Import from Git** and pick the repo. Leave the build command empty and set the publish directory to `.`. Then deploy.
+
+### 4. Try it
+- Open `/sardaarji` on another phone and log in. Tap **Open dinner orders** (ordering stays closed until you do).
+- Place an order from your phone. It should appear on the counter with a ding.
+- In **Customers**, tap **Start plan** on yourself, then order again. Watch the wallet fill up.
+
+## Files
+```
+index.html            PG mate app
+sardaarji/index.html  Counter (password login)
+assets/style.css      Shared design
+assets/config.js      Your Supabase URL and key  ← edit this
+assets/common.js      Shared helpers
+assets/app.js         PG mate logic
+assets/admin.js       Counter logic
+supabase/schema.sql   Tables, security rules, functions, starter menu
+netlify.toml          Netlify settings and the /counter shortcut
+```
+
+## Known limits for the pilot
+- **No OTP.** Anyone who knows a person's number could open that person's order and wallet page. That's fine for a trial inside one building. Add phone OTP (Supabase supports it) before going wider.
+- **Paused projects.** Free Supabase projects pause after about a week with no use. Daily orders keep it awake.
+- **Opening the site.** PG mates open it from the link in the WhatsApp group. They can also tap "Add to Home screen" so it opens like an app.

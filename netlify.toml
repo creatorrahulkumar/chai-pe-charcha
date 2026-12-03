@@ -1,0 +1,25 @@
+# Plain static site: no build step.
+[build]
+  publish = "."
+
+# Short links for Sardaarji's counter
+[[redirects]]
+  from = "/counter"
+  to = "/sardaarji/"
+  status = 301
+
+[[redirects]]
+  from = "/admin"
+  to = "/sardaarji/"
+  status = 301
+
+# Always fetch the latest config and scripts
+[[headers]]
+  for = "/assets/*.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/sardaarji/*"
+  [headers.values]
+    X-Robots-Tag = "noindex"

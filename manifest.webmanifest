@@ -1,0 +1,9 @@
+{
+  "name": "Chai pe Charcha",
+  "short_name": "Chai pe Charcha",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#8a1c2b",
+  "icons": [{ "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

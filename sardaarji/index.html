@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#8a1c2b">
+<meta name="robots" content="noindex">
+<title>Counter · Chai pe Charcha</title>
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <svg width="38" height="38" viewBox="0 0 48 48" aria-hidden="true"><path d="M10 16h28l-3 24a4 4 0 0 1-4 3.5H17A4 4 0 0 1 13 40z" fill="#c46a3a"/><path d="M10 16h28l-.6 5H10.6z" fill="#8e4523"/><ellipse cx="24" cy="16" rx="14" ry="3.4" fill="#e9a36a"/><ellipse cx="24" cy="16.4" rx="11" ry="2.2" fill="#b86b2d"/><path d="M19 10c0-3 3-3 3-6M26 10c0-3 3-3 3-6" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" opacity=".7"/></svg>
+      <div><h1>Chai pe Charcha</h1><small>Sardaarji counter</small></div>
+      <div class="hact" id="hact"></div>
+    </div>
+  </header>
+  <main id="main"><p class="empty">Opening the counter…</p></main>
+  <nav id="nav" hidden></nav>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="../assets/config.js"></script>
+<script src="../assets/common.js"></script>
+<script src="../assets/admin.js"></script>
+</body>
+</html>
