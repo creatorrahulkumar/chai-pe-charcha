@@ -17,9 +17,18 @@ The server enforces this too, so a late order can't sneak in. He can change the 
 
 Plain HTML, CSS and JS (no build step) on Netlify, with Supabase as the database.
 
+## Leaving the plan
+- A PG mate taps **Stop my monthly plan** at the bottom of their Wallet. Their plan keeps working until Sardaarji settles it.
+- Sardaarji sees **Wants to stop** at the top of Customers. He opens the person and taps **End plan · refund ₹X**, then taps again to confirm. The refund is recorded in their payments.
+- Sardaarji can also end anyone's plan from their details page.
+
+## Customer details (counter)
+Search by flat in any style (`B804`, `b-804`, `804`), by name or by number. Tap a person to see their plan, what it covers today, meals, skipped meals, favourite dish, every order by date, and their payments.
+
 ## The money rule
 
-- The monthly plan (₹3,300 for 30 days) covers up to **₹100 per meal** (per person, per lunch or dinner, per day).
+- The monthly plan (₹3,300 for 30 days) covers **₹100 per meal**.
+- **Skipped meals carry forward** (Sardaarji can switch this off in Menu → Timings). Skip yesterday's dinner, and today's lunch is covered up to ₹200. It can never cover more than what's left of the plan money.
 - Anything above that is **extra due**, to be paid at the counter. For pay-per-meal customers, the whole bill is extra due.
 - Prices are always taken from the menu in the database, never from the phone.
 - Cancelled orders are never charged.

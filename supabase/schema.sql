@@ -18,7 +18,8 @@ create table if not exists cpc_settings (
   lunch_until    timestamptz,                     -- lunch orders are open until this moment (set by Sardaarji's Open button)
   dinner_until   timestamptz,
   eta_base       int  not null default 10,      -- minutes for an order with nobody ahead
-  eta_per_order  int  not null default 3        -- extra minutes per order ahead in the queue
+  eta_per_order  int  not null default 3,       -- extra minutes per order ahead in the queue
+  carry_forward  boolean not null default true  -- skipped meals add meal_cap to later meals in the same plan month
 );
 insert into cpc_settings (id) values (1) on conflict do nothing;
 -- (for anyone who ran an earlier version of this file)
@@ -28,6 +29,7 @@ alter table cpc_settings add column if not exists dinner_from  time not null def
 alter table cpc_settings add column if not exists dinner_close time not null default '21:30';
 alter table cpc_settings add column if not exists lunch_until  timestamptz;
 alter table cpc_settings add column if not exists dinner_until timestamptz;
+alter table cpc_settings add column if not exists carry_forward boolean not null default true;
 
 create table if not exists cpc_menu (
   id         uuid primary key default gen_random_uuid(),
@@ -49,8 +51,10 @@ create table if not exists cpc_customers (
   plan_active boolean not null default false,
   plan_start  date,
   plan_paid   int not null default 0,
+  stop_requested_at timestamptz,               -- PG mate asked to leave the plan
   created_at  timestamptz not null default now()
 );
+alter table cpc_customers add column if not exists stop_requested_at timestamptz;
 
 create table if not exists cpc_orders (
   id          bigint generated always as identity primary key,
@@ -72,10 +76,13 @@ create index if not exists cpc_orders_customer on cpc_orders (customer_id, day);
 create table if not exists cpc_payments (
   id          bigint generated always as identity primary key,
   customer_id uuid not null references cpc_customers(id) on delete cascade,
-  kind        text not null check (kind in ('plan','extra')),
+  kind        text not null,                    -- plan, extra, refund (refund amounts are negative)
   amount      int  not null,
   created_at  timestamptz not null default now()
 );
+
+alter table cpc_payments drop constraint if exists cpc_payments_kind_check;
+alter table cpc_payments add constraint cpc_payments_kind_check check (kind in ('plan','extra','refund'));
 
 create table if not exists cpc_admins (
   user_id uuid primary key references auth.users(id) on delete cascade
@@ -143,13 +150,37 @@ begin
   return v_id;
 end $$;
 
+-- How much the plan can still cover for this meal today.
+-- carry_forward on : every lunch and dinner since the plan started adds meal_cap; skipped meals carry over.
+-- carry_forward off: meal_cap per meal, no carry-over.
+-- Never more than what is left of the plan money.
+create or replace function cpc__allowance(p_cust uuid, p_meal text)
+returns int language plpgsql stable security definer set search_path = public as $$
+declare s cpc_settings; c cpc_customers; v_used int; v_meal int; v_allow int;
+begin
+  select * into s from cpc_settings where id = 1;
+  select * into c from cpc_customers where id = p_cust;
+  if not found or not c.plan_active or c.plan_start is null or cpc__today() >= c.plan_start + s.plan_days then
+    return 0;
+  end if;
+  select coalesce(sum(covered), 0) into v_used
+    from cpc_orders where customer_id = c.id and status <> 9 and day >= c.plan_start;
+  if s.carry_forward then
+    v_allow := s.meal_cap * (2 * (cpc__today() - c.plan_start) + case when p_meal = 'lunch' then 1 else 2 end) - v_used;
+  else
+    select coalesce(sum(covered), 0) into v_meal
+      from cpc_orders where customer_id = c.id and status <> 9 and day = cpc__today() and meal = p_meal;
+    v_allow := s.meal_cap - v_meal;
+  end if;
+  return greatest(least(v_allow, c.plan_paid - v_used), 0);
+end $$;
+
 -- Prices are always taken from the menu here, never trusted from the phone.
--- The plan covers up to meal_cap per meal (per customer, per day, per lunch/dinner).
 create or replace function cpc__create_order(p_cust uuid, p_meal text, p_mode text, p_items jsonb, p_status int)
 returns cpc_orders language plpgsql security definer set search_path = public as $$
 declare
   s cpc_settings; c cpc_customers; o cpc_orders; r record;
-  v_items jsonb := '[]'::jsonb; v_total int := 0; v_cov int := 0; v_used int; v_already int;
+  v_items jsonb := '[]'::jsonb; v_total int := 0; v_cov int := 0;
 begin
   select * into s from cpc_settings where id = 1;
   select * into c from cpc_customers where id = p_cust;
@@ -173,13 +204,7 @@ begin
     raise exception 'Those items are not on the menu right now';
   end if;
 
-  if c.plan_active and c.plan_start is not null and cpc__today() < c.plan_start + s.plan_days then
-    select coalesce(sum(covered), 0) into v_used
-      from cpc_orders where customer_id = c.id and status <> 9 and day >= c.plan_start;
-    select coalesce(sum(covered), 0) into v_already
-      from cpc_orders where customer_id = c.id and status <> 9 and day = cpc__today() and meal = p_meal;
-    v_cov := least(v_total, greatest(s.meal_cap - v_already, 0), greatest(c.plan_paid - v_used, 0));
-  end if;
+  v_cov := least(v_total, cpc__allowance(c.id, p_meal));
 
   insert into cpc_orders (customer_id, meal, mode, items, total, covered, extra, status)
   values (c.id, p_meal, p_mode, v_items, v_total, v_cov, v_total - v_cov, p_status)
@@ -230,11 +255,14 @@ begin
     'customer', jsonb_build_object(
       'name', c.name, 'wing', c.wing, 'flat', c.flat, 'phone', c.phone,
       'plan_active', c.plan_active, 'plan_start', c.plan_start, 'plan_paid', c.plan_paid,
+      'stop_requested_at', c.stop_requested_at,
       'renew_on', c.plan_start + s.plan_days,
       'days_left', case when c.plan_start is null then null else (c.plan_start + s.plan_days) - cpc__today() end),
     'used', v_used,
     'balance', c.plan_paid - v_used,
     'due', v_due,
+    'carry_forward', s.carry_forward,
+    'allow', jsonb_build_object('lunch', cpc__allowance(c.id, 'lunch'), 'dinner', cpc__allowance(c.id, 'dinner')),
     'today', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', o.id, 'meal', o.meal, 'mode', o.mode, 'items', o.items, 'total', o.total,
@@ -277,6 +305,16 @@ begin
            order by created_at desc limit 300) o), '[]'::jsonb);
 end $$;
 
+-- PG mate asks to leave the monthly plan (or takes the request back). Sardaarji settles it at the counter.
+create or replace function cpc_request_stop(p_phone text, p_stop boolean)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  update cpc_customers
+     set stop_requested_at = case when p_stop then now() else null end
+   where phone = cpc__clean_phone(p_phone) and (plan_active or not p_stop);
+  return found;
+end $$;
+
 -- ---------- Functions the Sardaarji counter calls ----------
 -- Open / stop / extend ordering for a meal. Opening sets it to close automatically at the cutoff.
 create or replace function cpc_admin_window(p_meal text, p_action text)
@@ -316,7 +354,8 @@ begin
   select * into s from cpc_settings where id = 1;
   select coalesce(jsonb_agg(to_jsonb(t) order by t.wing, t.flat, t.name), '[]'::jsonb) into v
   from (
-    select c.id, c.name, c.phone, c.wing, c.flat, c.plan_active, c.plan_start, c.plan_paid,
+    select c.id, c.name, c.phone, c.wing, c.flat, c.plan_active, c.plan_start, c.plan_paid, c.stop_requested_at,
+      cpc__allowance(c.id, 'lunch') as allow_lunch, cpc__allowance(c.id, 'dinner') as allow_dinner,
       coalesce((select sum(o.covered) from cpc_orders o
                  where o.customer_id = c.id and o.status <> 9 and c.plan_start is not null and o.day >= c.plan_start), 0)::int as used,
       coalesce((select sum(o.extra) from cpc_orders o
@@ -331,6 +370,8 @@ end $$;
 -- ---------- Who may call what ----------
 revoke all on function cpc__upsert_customer(text, text, text, text) from public, anon, authenticated;
 revoke all on function cpc__create_order(uuid, text, text, jsonb, int) from public, anon, authenticated;
+revoke all on function cpc__allowance(uuid, text) from public, anon, authenticated;
+grant execute on function cpc_request_stop(text, boolean) to anon, authenticated;
 grant execute on function cpc_place_order(text, text, text, text, text, text, jsonb) to anon, authenticated;
 grant execute on function cpc_my(text) to anon, authenticated;
 grant execute on function cpc_my_month(text, text) to anon, authenticated;

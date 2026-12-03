@@ -33,6 +33,12 @@ window.CPC = (() => {
     const t = set?.[meal + '_close']; if (!t) return false;
     const [h, m] = String(t).split(':').map(Number); const d = new Date(); d.setHours(h, m, 0, 0); return d <= new Date();
   };
+  // 'Today', 'Yesterday' or 'Wed, 3 Dec'
+  const fdw = s => {
+    const k = String(s).slice(0, 10); if (k === today()) return 'Today';
+    const y = new Date(); y.setDate(y.getDate() - 1); if (k === dk(y)) return 'Yesterday';
+    const [Y, M, D] = k.split('-').map(Number); return new Date(Y, M - 1, D).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+  };
   const monthName = m => { const [y, mo] = String(m).split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }); };
 
   let tt;
@@ -49,5 +55,5 @@ window.CPC = (() => {
 
   const missing = `<div class="card login">${KUL}<h2 style="text-align:center">Almost there</h2><p class="mute" style="text-align:center">Add your Supabase URL and key in <b>assets/config.js</b>, then reload. The README has the steps.</p></div>`;
 
-  return { CFG, sb, today, esc, ft, win, pastClose, monthName, rs, fd, tm, mealNow, itTxt, itPlain, fmtPh, cleanPh, validPh, wa, errMsg, toast, KUL, missing };
+  return { CFG, sb, dk, fdw, today, esc, ft, win, pastClose, monthName, rs, fd, tm, mealNow, itTxt, itPlain, fmtPh, cleanPh, validPh, wa, errMsg, toast, KUL, missing };
 })();

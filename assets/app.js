@@ -1,6 +1,6 @@
 // PG mate app: menu, order tracking, wallet.
 {
-const { sb, esc, rs, fd, tm, ft, win, monthName, toast, KUL, itTxt, mealNow, fmtPh, cleanPh, validPh, errMsg, missing } = CPC;
+const { sb, dk, fdw, today, esc, rs, fd, tm, ft, win, monthName, toast, KUL, itTxt, mealNow, fmtPh, cleanPh, validPh, errMsg, missing } = CPC;
 const main = document.getElementById('main'), nav = document.getElementById('nav');
 
 if (!sb) { main.innerHTML = missing; } else {
@@ -9,7 +9,7 @@ const LS = 'cpc-me', ST = ['Received', 'Cooking', 'Ready', 'Served'];
 let me = null;
 try { me = JSON.parse(localStorage.getItem('cpc-me')); } catch (e) {}
 const S = { view: 'menu', back: 'menu', meal: mealNow(), mode: 'parcel', cart: {}, menu: [], set: null, my: null,
-            loading: true, err: '', busy: false, pending: false, formErr: '', open: {}, picked: false };
+            loading: true, err: '', busy: false, pending: false, formErr: '', open: {}, picked: false, askStop: false };
 
 const Meal = () => S.meal === 'lunch' ? 'Lunch' : 'Dinner';
 const other = () => S.meal === 'lunch' ? 'dinner' : 'lunch';
@@ -27,11 +27,18 @@ const cartN = () => Object.values(S.cart).reduce((s, q) => s + q, 0);
 const etaMin = o => { const b = S.set?.eta_base ?? 10, p = S.set?.eta_per_order ?? 3; return (o.status === 1 ? Math.ceil(b / 2) : b) + (o.ahead || 0) * p; };
 const onPlan = () => { const c = S.my?.customer; return !!(c && c.plan_active && c.plan_start && c.days_left > 0); };
 
+const cap = () => S.set?.meal_cap ?? 100;
+const allow = meal => onPlan() ? Math.max(S.my.allow?.[meal || S.meal] ?? 0, 0) : 0;
 function preview(t) {
-  if (!onPlan()) return { cov: 0, ext: t };
-  const already = S.my.today.filter(o => o.meal === S.meal && o.status !== 9).reduce((a, o) => a + o.covered, 0);
-  const cov = Math.min(t, Math.max((S.set?.meal_cap ?? 100) - already, 0), Math.max(S.my.balance, 0));
+  const cov = Math.min(t, allow());
   return { cov, ext: t - cov };
+}
+const ML = m => m === 'lunch' ? 'Lunch' : 'Dinner';
+// Last order whose dishes are all on this meal's menu right now
+function lastOrder() {
+  const o = (S.my?.log || []).find(x => x.meal === S.meal && x.status !== 9);
+  if (!o || !o.items?.length || !o.items.every(i => item(i.id) && forMeal(item(i.id)))) return null;
+  return o;
 }
 const chTxt = ({ cov, ext }) => cov ? `${rs(cov)} from your plan` + (ext ? ` + ${rs(ext)} to pay` : '') : `${rs(ext)} to pay at the counter`;
 
@@ -67,14 +74,17 @@ function menuView() {
   if (S.err) return `<div class="empty"><p>${esc(S.err)}</p><button class="btn pri" data-act="retry">Try again</button></div>`;
   const st = win(S.set, S.meal), nm = Meal(), items = S.menu.filter(forMeal), t = cartTot(), n = cartN();
   const act = (S.my?.today || []).find(o => o.meal === S.meal && o.status < 3);
-  const sub = onPlan() ? `Your plan: ${rs(S.my.balance)} left` : me?.phone ? 'Pay at the counter' : 'Monthly plan or pay per meal';
+  const a = allow(), carried = a > cap();
+  const sub = onPlan() ? `Your plan covers ${rs(a)} this ${nm.toLowerCase()}${carried ? ' (with skipped meals)' : ''}` : me?.phone ? 'Pay at the counter' : 'Monthly plan or pay per meal';
+  const rep = !n && lastOrder();
   const hero = st === 'open'
     ? { k: `${nm} orders are open`, h: `Order by <span style="white-space:nowrap">${esc(tm(until()))}</span>`, s: sub }
     : st === 'closed'
       ? { k: `${nm} orders are closed`, h: S.meal === 'lunch' ? `Dinner menu around <span style="white-space:nowrap">${esc(ft(S.set.dinner_from))}</span>` : 'Back tomorrow for lunch', s: 'Sardaarji has stopped taking orders for now.' }
       : { k: `${nm} menu isn't out yet`, h: `Usually around <span style="white-space:nowrap">${esc(ft(S.set?.[S.meal + '_from']))}</span>`, s: 'Ordering opens here when Sardaarji posts the menu.' };
   const body = st !== 'open' ? `<p class="empty">${st === 'closed' ? `${nm} is done for today.` : `Today's ${nm.toLowerCase()} dishes will show up here.`} This page updates by itself.</p>`
-    : `<div class="seg" role="group" aria-label="Parcel or dine-in">${[['parcel', 'Parcel'], ['dine', 'Dine-in']].map(([k, l]) => `<button data-act="mode" data-v="${k}" aria-pressed="${S.mode === k}">${l}</button>`).join('')}</div>
+    : `${rep ? `<button class="rep" data-act="repeat"><span><small class="mute">Repeat your last ${nm.toLowerCase()}</small><b>${itTxt(rep.items)}</b></span><span class="pr">${rs(rep.items.reduce((s, i) => s + (item(i.id)?.price || 0) * i.qty, 0))}</span></button>` : ''}
+  <div class="seg" role="group" aria-label="Parcel or dine-in">${[['parcel', 'Parcel'], ['dine', 'Dine-in']].map(([k, l]) => `<button data-act="mode" data-v="${k}" aria-pressed="${S.mode === k}">${l}</button>`).join('')}</div>
   ${items.length ? `<ul class="menu">${items.map(m => `<li><div><b>${esc(m.name)}</b>${m.descr ? `<small>${esc(m.descr)}</small>` : ''}<span class="pr">${rs(m.price)}</span></div>${stepper(m.id, S.cart[m.id] || 0)}</li>`).join('')}</ul>`
     : `<p class="empty">No dishes on the ${nm.toLowerCase()} menu right now.</p>`}
   ${n ? `<div class="cartbar"><div><b>${n} item${n > 1 ? 's' : ''} · ${rs(t)}</b><small>${chTxt(preview(t))}</small></div><button class="btn tur" data-act="place"${S.busy ? ' disabled' : ''}>${S.busy ? 'Sending…' : 'Place order'}</button></div>` : ''}`;
@@ -107,7 +117,13 @@ function walletView() {
   const m = S.my;
   if (!m) return `<h2>My wallet</h2><div class="empty"><p>Your wallet starts with your first order.</p><button class="btn pri" data-act="tab" data-v="menu">See today's menu</button></div>`;
   const c = m.customer, hasPlan = c.plan_active && c.plan_start, dl = c.days_left;
-  const days = [...new Set(m.log.map(o => o.day))];
+  const live = hasPlan && dl > 0;
+  const stopBox = !live ? '' : c.stop_requested_at
+    ? `<div class="card wstop"><b>You asked to stop your plan</b><p class="mute" style="margin:4px 0 0;font-size:14px">Requested on ${fd(String(c.stop_requested_at).slice(0, 10))}. Sardaarji will settle your unused ${rs(Math.max(m.balance, 0))} at the counter. Your plan keeps working until then.</p><div class="acts"><button class="btn" data-act="stopundo">Keep my plan</button></div></div>`
+    : S.askStop
+      ? `<div class="card wstop"><b>Stop your monthly plan?</b><p class="mute" style="margin:4px 0 0;font-size:14px">Sardaarji will see your request and refund the unused ${rs(Math.max(m.balance, 0))} at the counter.</p><div class="acts"><button class="btn pri" data-act="stopyes">Yes, stop my plan</button><button class="btn" data-act="stopno">No, keep it</button></div></div>`
+      : '';
+  const pl = hasPlan ? planLog(m) : null;
   const top = hasPlan
     ? `<small class="mute">Monthly plan · ${dl > 0 ? 'left this month' : 'plan ended'}</small><div class="big">${rs(Math.max(m.balance, 0))}</div>
       <div class="meter"><i style="width:${Math.min(100, c.plan_paid ? m.used / c.plan_paid * 100 : 0)}%"></i></div><small class="mute">${rs(m.used)} used of ${rs(c.plan_paid)} paid</small>
@@ -115,17 +131,39 @@ function walletView() {
       ${dl <= 3 ? `<p class="err">${dl > 0 ? `Renews on ${fd(c.renew_on)}.` : 'Your plan has ended.'} Pay ${rs(S.set?.plan_price ?? 3300)} to Sardaarji to continue.</p>` : ''}`
     : `<small class="mute">Pay per meal · to pay</small><div class="big" style="color:${m.due ? 'var(--bad)' : 'inherit'}">${rs(m.due)}</div><small class="mute">Want the monthly plan at ${rs(S.set?.plan_price ?? 3300)}? Ask Sardaarji.</small>`;
   return `<h2>My wallet</h2>${whoRow()}<div class="card">${top}</div>
-  ${hasPlan ? `<p class="mute" style="font-size:14px">Your plan covers up to ${rs(S.set?.meal_cap ?? 100)} a meal. Anything above that is added to extra due.</p>` : ''}
+  ${live ? `<p class="mute" style="font-size:14px">${m.carry_forward
+      ? `Your plan covers ${rs(cap())} a meal, and skipped meals carry forward. Right now it covers <b>${rs(allow('lunch'))}</b> at lunch and <b>${rs(allow('dinner'))}</b> at dinner. Anything above that is extra due.`
+      : `Your plan covers up to ${rs(cap())} a meal. Anything above that is added to extra due.`}</p>` : ''}
+  ${stopBox}
   <h2 style="margin-top:18px">${hasPlan ? 'This plan month' : 'Last 30 days'}</h2>
-  ${days.length ? logList(m.log) : '<p class="empty">No meals yet.</p>'}
+  ${hasPlan ? `<p class="mute" style="font-size:14px;margin:-6px 0 0">${m.log.length} meal${m.log.length === 1 ? '' : 's'} eaten${pl.skipped ? ` · ${pl.skipped} skipped` : ''}</p>${pl.html || '<p class="empty">No meals yet.</p>'}`
+    : m.log.length ? logList(m.log) : '<p class="empty">No meals yet.</p>'}
+  ${live && !c.stop_requested_at && !S.askStop ? `<p class="note"><button class="link" data-act="stopask">Stop my monthly plan</button></p>` : ''}
   ${(m.months || []).length ? `<h2 style="margin-top:24px">Earlier months</h2>${m.months.map(x => `<button class="mbtn" data-act="month" data-v="${esc(x.month)}" aria-expanded="${!!S.open[x.month]}">
       <span><b>${monthName(x.month)}</b><small class="mute">${x.meals} meal${x.meals > 1 ? 's' : ''}${x.covered ? ` · ${rs(x.covered)} from plan` : ''}</small></span>
       <span class="r"><b>${rs(x.total)}</b>${x.extra ? `<small style="color:${x.due ? 'var(--bad)' : 'var(--ok)'}">${rs(x.extra)} extra · ${x.due ? rs(x.due) + ' due' : 'paid'}</small>` : ''}</span></button>
       ${S.open[x.month] === 'loading' ? '<p class="mute" style="font-size:14px">Loading…</p>' : Array.isArray(S.open[x.month]) ? logList(S.open[x.month]) : ''}`).join('')}` : ''}`;
 }
+const logRow = o => `<li><span><b class="ml">${ML(o.meal)}</b>${itTxt(o.items)}${o.status < 3 ? ' <small class="mute">(in progress)</small>' : ''}</span><span class="r">${rs(o.total)}${o.extra ? `<br><small style="color:${o.extra_paid ? 'var(--ok)' : 'var(--bad)'}">+${rs(o.extra)} ${o.extra_paid ? 'paid' : 'due'}</small>` : ''}</span></li>`;
 function logList(list) {
   const days = [...new Set(list.map(o => o.day))];
-  return days.map(d => `<p class="day">${fd(d)}</p><ul class="log">${list.filter(o => o.day === d).map(o => `<li><span>${o.meal === 'lunch' ? 'Lunch' : 'Dinner'} · ${itTxt(o.items)}${o.status < 3 ? ' <small class="mute">(in progress)</small>' : ''}</span><span class="r">${rs(o.total)}${o.extra ? `<br><small style="color:${o.extra_paid ? 'var(--ok)' : 'var(--bad)'}">+${rs(o.extra)} ${o.extra_paid ? 'paid' : 'due'}</small>` : ''}</span></li>`).join('')}</ul>`).join('');
+  return days.map(d => `<p class="day">${fdw(d)}</p><ul class="log">${list.filter(o => o.day === d).map(logRow).join('')}</ul>`).join('');
+}
+// Plan month, day by day, with skipped lunches and dinners marked
+function planLog(m) {
+  const start = m.customer.plan_start, t = today(), days = [];
+  for (let i = 0, d = new Date(); i < 40; i++, d.setDate(d.getDate() - 1)) { const k = dk(d); if (k < start) break; days.push(k); }
+  let skipped = 0;
+  const html = days.map(day => {
+    const rows = ['lunch', 'dinner'].flatMap(ml => {
+      const os = m.log.filter(o => o.day === day && o.meal === ml);
+      if (os.length) return os.map(logRow);
+      if (day < t) { skipped++; return [`<li class="skip"><span><b class="ml">${ML(ml)}</b>Skipped</span><span class="r">${m.carry_forward ? `+${rs(cap())} carried` : ''}</span></li>`]; }
+      return [];
+    });
+    return rows.length ? `<p class="day">${fdw(day)}</p><ul class="log">${rows.join('')}</ul>` : '';
+  }).join('');
+  return { html, skipped };
 }
 
 function meView() {
@@ -184,6 +222,15 @@ document.addEventListener('click', async e => {
   else if (a === 'inc') S.cart[id] = (S.cart[id] || 0) + 1;
   else if (a === 'dec') { S.cart[id] = (S.cart[id] || 0) - 1; if (S.cart[id] <= 0) delete S.cart[id]; }
   else if (a === 'place') return place();
+  else if (a === 'repeat') { const o = lastOrder(); if (o) { S.cart = {}; o.items.forEach(i => { S.cart[i.id] = i.qty; }); } }
+  else if (a === 'stopask') S.askStop = true;
+  else if (a === 'stopno') S.askStop = false;
+  else if (a === 'stopyes' || a === 'stopundo') {
+    const { error } = await sb.rpc('cpc_request_stop', { p_phone: me.phone, p_stop: a === 'stopyes' });
+    if (error) { toast(errMsg(error)); return; }
+    S.askStop = false; await loadMy();
+    toast(a === 'stopyes' ? 'Request sent to Sardaarji' : 'Your plan continues');
+  }
   else if (a === 'edit') { S.back = S.view === 'me' ? 'menu' : S.view; S.pending = false; S.formErr = ''; S.view = 'me'; }
   else if (a === 'cancel') { S.view = S.back; S.pending = false; S.formErr = ''; }
   else if (a === 'retry') { S.loading = true; render(); await loadBase(); }

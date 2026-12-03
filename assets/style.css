@@ -111,3 +111,12 @@ nav em{font-style:normal;background:var(--tur);color:#2a1800;border-radius:99px;
 .mbtn small{display:block}.mbtn .r{text-align:right;white-space:nowrap}
 .mbtn[aria-expanded=true]{border-color:var(--mar)}
 .wopen{border-color:var(--ok);background:var(--okS)}
+.ml{display:inline-block;min-width:54px;font-size:12px;font-weight:700;color:var(--mar);text-transform:none;margin-right:6px}
+.log .skip{color:var(--mute)}.log .skip .ml{color:var(--mute)}
+.rep{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;background:var(--turS);border:1px dashed var(--tur);border-radius:12px;padding:10px 14px;margin:0 0 12px;min-height:56px}
+.rep small{display:block}.rep b{display:block;font-weight:600}
+.wstop{border-color:var(--bad);background:var(--badS)}
+.wstop b{color:var(--bad)}
+.pbtn{display:block;width:100%;text-align:left;background:none;border:0;padding:0;color:inherit}
+.pbtn .row{margin-bottom:2px}
+.pbtn .meter{display:block}

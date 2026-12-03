@@ -1,13 +1,13 @@
 // Sardaarji counter: live orders, menu, customers and dues, walk-in meals.
 {
-const { CFG, sb, esc, rs, fd, tm, ft, win, pastClose, today, toast, KUL, itTxt, itPlain, mealNow, fmtPh, cleanPh, validPh, wa, errMsg, missing } = CPC;
+const { CFG, sb, fdw, esc, rs, fd, tm, ft, win, pastClose, today, toast, KUL, itTxt, itPlain, mealNow, fmtPh, cleanPh, validPh, wa, errMsg, missing } = CPC;
 const main = document.getElementById('main'), nav = document.getElementById('nav'), hact = document.getElementById('hact');
 
 if (!sb) { main.innerHTML = missing; nav.hidden = true; } else {
 
 const ST = ['Received', 'Cooking', 'Ready', 'Served'], NEXT = ['Start cooking', 'Mark ready', 'Mark served'];
 const S = { auth: false, booting: true, busy: false, err: '', view: 'orders', meal: mealNow(), of: 'active',
-            orders: [], menu: [], cust: [], set: null, q: '', w: { phone: '', name: '', wing: '', flat: '' }, wcart: {} };
+            orders: [], menu: [], cust: [], set: null, q: '', cid: null, pd: null, sure: '', w: { phone: '', name: '', wing: '', flat: '' }, wcart: {} };
 
 const Meal = () => S.meal === 'lunch' ? 'Lunch' : 'Dinner';
 const forMeal = m => m.meal === 'both' || m.meal === S.meal;
@@ -21,6 +21,9 @@ const live = () => S.orders.filter(o => o.meal === S.meal);
 const cap = () => S.set?.meal_cap ?? 100, plan = () => S.set?.plan_price ?? 3300;
 const onPlan = c => !!(c && c.plan_active && c.plan_start && c.days_left > 0);
 const bal = c => (c.plan_paid || 0) - (c.used || 0);
+const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const ML = m => m === 'lunch' ? 'Lunch' : 'Dinner';
+const wantsStop = c => !!(c.stop_requested_at && c.plan_active);
 
 // ---------- data ----------
 async function loadOrders() {
@@ -123,7 +126,16 @@ function ordersView() {
   ${windowCard()}
   ${Object.keys(agg).length ? `<p class="mute" style="margin:0 0 6px;font-size:14px">To cook now</p><div class="cook">${Object.entries(agg).sort((a, b) => b[1] - a[1]).map(([n, q]) => `<span><b>${q}</b>${esc(n)}</span>`).join('')}</div>` : ''}
   <div class="seg" role="group">${[['active', `Active (${act.length})`], ['done', 'Done']].map(([k, l]) => `<button data-act="of" data-v="${k}" aria-pressed="${S.of === k}">${l}</button>`).join('')}</div>
+  ${S.of === 'done' ? daySummary() : ''}
   ${list.length ? list.map(card).join('') : `<p class="empty">${S.of === 'active' ? 'All caught up. New orders appear here with a ding.' : 'Nothing served yet.'}</p>`}`;
+}
+// Whole day, both meals
+function daySummary() {
+  const all = S.orders.filter(o => o.status !== 9);
+  const sum = f => all.reduce((s, o) => s + f(o), 0);
+  const plan = sum(o => o.covered), extra = sum(o => o.extra), pend = sum(o => o.extra_paid ? 0 : o.extra);
+  return `<div class="card"><b>Today so far · lunch + dinner</b><div class="stats"><div><small>Meals</small><b>${all.length}</b></div><div><small>From plans</small><b>${rs(plan)}</b></div><div><small>Extra / cash</small><b>${rs(extra)}</b></div></div>
+    ${pend ? `<p class="err" style="margin-top:10px">${rs(pend)} of that still to collect</p>` : `<p class="mute" style="margin:10px 0 0;font-size:14px">All extras collected.</p>`}</div>`;
 }
 
 function shareTxt() {
@@ -144,46 +156,91 @@ function menuView() {
     <button class="btn pri" data-act="addm">Add</button></div></div>
   <div class="card"><b>Timings</b><p class="mute" style="margin:4px 0 0;font-size:14px">PG mates see when the menu usually comes out. Orders close by themselves at the cutoff.</p>
     <div class="grid2">${[['lunch_from', 'Lunch menu around'], ['lunch_close', 'Lunch orders close'], ['dinner_from', 'Dinner menu around'], ['dinner_close', 'Dinner orders close']]
-      .map(([k, l]) => `<label class="field">${l}<input type="time" data-set="${k}" value="${esc(String(S.set?.[k] || '').slice(0, 5))}"></label>`).join('')}</div></div>
+      .map(([k, l]) => `<label class="field">${l}<input type="time" data-set="${k}" value="${esc(String(S.set?.[k] || '').slice(0, 5))}"></label>`).join('')}</div>
+    <div class="row" style="margin-top:14px;flex-wrap:nowrap"><span><b style="font-size:15px">Skipped meals carry forward</b><small class="mute" style="display:block">On: if someone skips a meal, their plan covers an extra ${rs(cap())} at a later meal. Off: ${rs(cap())} per meal, no carry-over.</small></span>
+    <label class="sw"><input type="checkbox" data-setb="carry_forward"${S.set?.carry_forward ? ' checked' : ''} aria-label="Skipped meals carry forward"><i></i></label></div></div>
   <div class="card"><b>Post the menu in the WhatsApp group</b><pre>${esc(shareTxt())}</pre>
     <div class="acts"><button class="btn" data-act="copy">Copy text</button><a class="btn pri" href="${esc(wa('', shareTxt()))}" target="_blank" rel="noopener">Open WhatsApp</a></div></div>`;
 }
 
 function peopleList() {
-  const q = S.q.trim().toLowerCase();
-  const list = S.cust.filter(c => !q || [c.name, c.phone, c.wing, c.flat, loc(c)].join(' ').toLowerCase().includes(q))
-    .sort((a, b) => ((b.due > 0) - (a.due > 0)) || ((a.plan_active ? a.days_left ?? 99 : 99) - (b.plan_active ? b.days_left ?? 99 : 99)));
+  const q = norm(S.q);
+  const list = S.cust.filter(c => !q || [c.name, c.phone, loc(c), (c.wing || '') + (c.flat || ''), c.flat].some(f => norm(f).includes(q)))
+    .sort((a, b) => (wantsStop(b) - wantsStop(a)) || ((b.due > 0) - (a.due > 0)) || ((a.plan_active ? a.days_left ?? 99 : 99) - (b.plan_active ? b.days_left ?? 99 : 99)));
   return list.map(c => {
     const has = c.plan_active && c.plan_start, flag = has && c.days_left <= 3;
-    return `<div class="card"><div class="row"><b>${esc(label(c))}</b><span class="pill${has ? ' p' : ''}">${has ? 'Monthly' : 'Pay per meal'}</span></div>
-    <small class="mute">${fmtPh(c.phone)}</small>
-    ${has ? `<div class="meter"><i style="width:${Math.min(100, c.plan_paid ? c.used / c.plan_paid * 100 : 0)}%"></i></div>
-      <div class="row"><small class="mute">${rs(Math.max(bal(c), 0))} left of ${rs(c.plan_paid)}</small><span class="pill${flag ? ' bad' : ''}">${c.days_left > 0 ? `Renews ${fd(c.renew_on)}` : 'Plan ended'}</span></div>` : ''}
-    ${c.due ? `<p style="margin:8px 0 0;color:var(--bad);font-weight:600">${rs(c.due)} extra to collect</p>` : ''}
-    <div class="acts"><a class="btn" href="tel:+91${esc(c.phone)}">Call</a>
-      ${flag || c.due ? `<a class="btn pri" href="${esc(wa(c.phone, remindMsg(c)))}" target="_blank" rel="noopener">Remind</a>` : ''}
-      ${c.due ? `<button class="btn" data-act="collect" data-id="${esc(c.id)}">Got ${rs(c.due)}</button>` : ''}
-      ${flag || !has ? `<button class="btn" data-act="renew" data-id="${esc(c.id)}">${has ? 'Renewed' : 'Start plan'} · ${rs(plan())}</button>` : ''}</div></div>`;
-  }).join('') || `<p class="empty">${S.cust.length ? 'No one matches.' : 'Customers show up here after their first order.'}</p>`;
+    return `<div class="card"><button class="pbtn" data-act="person" data-id="${esc(c.id)}"><span class="row"><b>${esc(label(c))}</b><span>${wantsStop(c) ? '<span class="pill bad">Wants to stop</span> ' : ''}<span class="pill${has ? ' p' : ''}">${has ? 'Monthly' : 'Pay per meal'}</span></span></span>
+    <small class="mute">${fmtPh(c.phone)} · See details →</small>
+    ${has ? `<span class="meter"><i style="width:${Math.min(100, c.plan_paid ? c.used / c.plan_paid * 100 : 0)}%"></i></span>
+      <span class="row"><small class="mute">${rs(Math.max(bal(c), 0))} left of ${rs(c.plan_paid)}</small><span class="pill${flag ? ' bad' : ''}">${c.days_left > 0 ? `Renews ${fd(c.renew_on)}` : 'Plan ended'}</span></span>` : ''}
+    ${c.due ? `<span style="display:block;margin:8px 0 0;color:var(--bad);font-weight:600">${rs(c.due)} extra to collect</span>` : ''}</button>
+    <div class="acts">${actions(c)}</div></div>`;
+  }).join('') || `<p class="empty">${S.cust.length ? 'No one matches. Try just the flat number, like 804.' : 'Customers show up here after their first order.'}</p>`;
+}
+function actions(c, full) {
+  const has = c.plan_active && c.plan_start, flag = has && c.days_left <= 3, b = Math.max(bal(c), 0);
+  const endLbl = S.sure === 'end' + c.id ? `Tap again: end plan${b ? `, refund ${rs(b)}` : ''}` : `End plan${b ? ` · refund ${rs(b)}` : ''}`;
+  return `<a class="btn" href="tel:+91${esc(c.phone)}">Call</a>
+    ${flag || c.due ? `<a class="btn pri" href="${esc(wa(c.phone, remindMsg(c)))}" target="_blank" rel="noopener">Remind</a>` : ''}
+    ${c.due ? `<button class="btn" data-act="collect" data-id="${esc(c.id)}">Got ${rs(c.due)}</button>` : ''}
+    ${flag || !has ? `<button class="btn" data-act="renew" data-id="${esc(c.id)}">${has ? 'Renewed' : 'Start plan'} · ${rs(plan())}</button>` : ''}
+    ${has && (full || wantsStop(c)) ? `<button class="btn${S.sure === 'end' + c.id ? ' pri' : ''}" data-act="endplan" data-id="${esc(c.id)}">${endLbl}</button>` : ''}`;
 }
 function peopleView() {
+  if (S.cid) return personView();
   const subs = S.cust.filter(c => c.plan_active && c.plan_start);
-  const soon = subs.filter(c => c.days_left <= 3).length, tot = S.cust.reduce((s, c) => s + (c.due || 0), 0);
-  return `<h2>Customers</h2><div class="stats" style="margin:0 0 14px"><div><small>On plan</small><b>${subs.length}</b></div><div><small>Renewals due</small><b>${soon}</b></div><div><small>To collect</small><b style="color:${tot ? 'var(--bad)' : 'inherit'}">${rs(tot)}</b></div></div>
-  <input type="search" id="q" placeholder="Search flat, name or number" value="${esc(S.q)}" aria-label="Search" style="width:100%;margin-bottom:12px">
+  const soon = subs.filter(c => c.days_left <= 3).length, tot = S.cust.reduce((s, c) => s + (c.due || 0), 0), stops = S.cust.filter(wantsStop).length;
+  return `<h2>Customers</h2><div class="stats" style="margin:0 0 14px"><div><small>On plan</small><b>${subs.length}</b></div><div><small>${stops ? 'Want to stop' : 'Renewals due'}</small><b style="color:${stops ? 'var(--bad)' : 'inherit'}">${stops || soon}</b></div><div><small>To collect</small><b style="color:${tot ? 'var(--bad)' : 'inherit'}">${rs(tot)}</b></div></div>
+  <input type="search" id="q" placeholder="Search flat (B804), name or number" value="${esc(S.q)}" aria-label="Search" style="width:100%;margin-bottom:12px">
   <div id="plist">${peopleList()}</div>`;
 }
+async function openPerson(id) {
+  S.cid = id; S.pd = null; S.sure = ''; render(); window.scrollTo(0, 0);
+  const [o, p] = await Promise.all([
+    sb.from('cpc_orders').select('*').eq('customer_id', id).neq('status', 9).order('created_at', { ascending: false }).limit(300),
+    sb.from('cpc_payments').select('*').eq('customer_id', id).order('created_at', { ascending: false }).limit(30)
+  ]);
+  if (S.cid !== id) return;
+  S.pd = { orders: o.data || [], pays: p.data || [] }; soft();
+}
+function personView() {
+  const c = custById(S.cid);
+  if (!c) { S.cid = null; return peopleView(); }
+  const has = c.plan_active && c.plan_start, b = Math.max(bal(c), 0);
+  const head = `<button class="link" data-act="back" style="padding:0">← All customers</button>
+    <h2 style="margin-top:6px">${esc(label(c))}</h2><p class="mute" style="margin:-8px 0 12px">${fmtPh(c.phone)}${wantsStop(c) ? ` · <b style="color:var(--bad)">asked to stop on ${fd(String(c.stop_requested_at).slice(0, 10))}</b>` : ''}</p>`;
+  const planCard = `<div class="card">${has
+    ? `<div class="row"><small class="mute">Monthly plan · started ${fd(c.plan_start)}</small><span class="pill${c.days_left <= 3 ? ' bad' : ' p'}">${c.days_left > 0 ? `Renews ${fd(c.renew_on)}` : 'Plan ended'}</span></div>
+       <div class="big">${rs(b)}</div><div class="meter"><i style="width:${Math.min(100, c.plan_paid ? c.used / c.plan_paid * 100 : 0)}%"></i></div>
+       <small class="mute">${rs(c.used)} used of ${rs(c.plan_paid)} paid · covers ${rs(c.allow_lunch || 0)} at lunch, ${rs(c.allow_dinner || 0)} at dinner today</small>`
+    : `<small class="mute">Pay per meal</small><div class="big">${rs(c.due)}</div><small class="mute">to collect</small>`}
+    <div class="acts">${actions(c, true)}</div></div>`;
+  if (!S.pd) return head + planCard + '<p class="empty">Loading their meals…</p>';
+  const os = S.pd.orders, inPlan = has ? os.filter(o => o.day >= c.plan_start) : os.filter(o => o.day >= monthAgo());
+  const spent = inPlan.reduce((s, o) => s + o.total, 0), fav = {};
+  os.forEach(o => o.items.forEach(i => { fav[i.name] = (fav[i.name] || 0) + i.qty; }));
+  const top = Object.entries(fav).sort((x, y) => y[1] - x[1])[0];
+  let skipped = 0;
+  if (has) for (let d = new Date(c.plan_start + 'T00:00'); dkey(d) < today(); d.setDate(d.getDate() + 1)) ['lunch', 'dinner'].forEach(m => { if (!os.some(o => o.day === dkey(d) && o.meal === m)) skipped++; });
+  const days = [...new Set(os.map(o => o.day))];
+  return head + planCard + `<div class="stats" style="margin:0 0 6px"><div><small>${has ? 'Meals this plan' : 'Meals, 30 days'}</small><b>${inPlan.length}</b></div><div><small>${has ? 'Skipped' : 'Avg meal'}</small><b>${has ? skipped : rs(inPlan.length ? spent / inPlan.length : 0)}</b></div><div><small>Favourite</small><b style="font-size:14px;white-space:normal">${top ? esc(top[0]) : '–'}</b></div></div>
+  <h2 style="margin-top:18px">Meals</h2>
+  ${days.length ? days.map(d => `<p class="day">${fdw(d)}</p><ul class="log">${os.filter(o => o.day === d).map(o => `<li><span><b class="ml">${ML(o.meal)}</b>${itTxt(o.items)} <small class="mute">· ${o.mode === 'dine' ? 'dine-in' : 'parcel'}</small></span><span class="r">${rs(o.total)}${o.extra ? `<br><small style="color:${o.extra_paid ? 'var(--ok)' : 'var(--bad)'}">+${rs(o.extra)} ${o.extra_paid ? 'paid' : 'due'}</small>` : ''}</span></li>`).join('')}</ul>`).join('') : '<p class="empty">No meals yet.</p>'}
+  ${S.pd.pays.length ? `<h2 style="margin-top:22px">Payments</h2><ul class="log">${S.pd.pays.map(p => `<li><span>${fdw(localDay(p.created_at))} · ${p.kind === 'plan' ? 'Monthly plan' : p.kind === 'refund' ? 'Refund' : 'Extra'}</span><span class="r" style="color:${p.amount < 0 ? 'var(--bad)' : 'var(--ok)'}">${p.amount < 0 ? '−' : '+'}${rs(Math.abs(p.amount))}</span></li>`).join('')}</ul>` : ''}`;
+}
+const dkey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const localDay = t => dkey(new Date(t));
+const monthAgo = () => { const d = new Date(); d.setDate(d.getDate() - 30); return dkey(d); };
 
 function wPreview(t) {
   const c = custByPh(cleanPh(S.w.phone));
   if (!onPlan(c)) return { cov: 0, ext: t };
-  const already = S.orders.filter(o => o.customer_id === c.id && o.meal === S.meal && o.status !== 9).reduce((a, o) => a + o.covered, 0);
-  const cov = Math.min(t, Math.max(cap() - already, 0), Math.max(bal(c), 0));
+  const cov = Math.min(t, Math.max(c['allow_' + S.meal] || 0, 0));
   return { cov, ext: t - cov };
 }
 function wMatch() {
   const p = cleanPh(S.w.phone), c = custByPh(p);
-  if (c) return `<p class="banner">${esc(label(c))} · ${onPlan(c) ? `${rs(Math.max(bal(c), 0))} left on plan` : 'pay per meal'}</p>`;
+  if (c) return `<p class="banner">${esc(label(c))} · ${onPlan(c) ? `plan covers ${rs(c['allow_' + S.meal] || 0)} this ${Meal().toLowerCase()}` : 'pay per meal'}</p>`;
   if (validPh(p)) return `<p class="mute" style="font-size:14px;margin:10px 0 0">New customer. Wing and flat are optional here.</p>
     <div class="grid2"><label class="field">Wing<input type="text" data-w="wing" maxlength="10" value="${esc(S.w.wing)}"></label><label class="field">Flat no.<input type="text" data-w="flat" maxlength="10" value="${esc(S.w.flat)}"></label></div>
     <label class="field">Name<input type="text" data-w="name" maxlength="40" value="${esc(S.w.name)}"></label>`;
@@ -198,7 +255,7 @@ function wBar() {
 }
 function walkView() {
   return `<h2>Log a walk-in meal</h2><p class="mute" style="margin-top:0;font-size:14px">For people eating at the canteen. It goes straight to their wallet.</p>
-  <label class="field">Mobile number<div class="ph"><span>+91</span><input type="tel" id="wp" list="cl" inputmode="numeric" maxlength="14" autocomplete="off" value="${esc(S.w.phone)}" placeholder="98765 43210"></div></label>
+  <label class="field">Mobile number<div class="ph"><span>+91</span><input type="tel" id="wp" list="cl" inputmode="numeric" maxlength="14" autocomplete="off" value="${esc(S.w.phone)}" placeholder="8925XXXXXX"></div></label>
   <datalist id="cl">${S.cust.map(c => `<option value="${esc(c.phone)}">${esc(label(c))}</option>`).join('')}</datalist>
   <div id="wmatch">${wMatch()}</div>
   <div style="margin-top:14px">${mealTabs()}</div>
@@ -258,9 +315,23 @@ async function collect(c) {
     await refresh();
   });
 }
+async function endPlan(c) {
+  if (S.sure !== 'end' + c.id) { S.sure = 'end' + c.id; render(); setTimeout(() => { if (S.sure === 'end' + c.id) { S.sure = ''; soft(); } }, 5000); return; }
+  S.sure = '';
+  const refund = Math.max(bal(c), 0), prev = { plan_active: c.plan_active, stop_requested_at: c.stop_requested_at };
+  const { error } = await sb.from('cpc_customers').update({ plan_active: false, stop_requested_at: null }).eq('id', c.id);
+  if (error) { toast(errMsg(error)); return; }
+  const pay = refund ? await sb.from('cpc_payments').insert({ customer_id: c.id, kind: 'refund', amount: -refund }).select('id').single() : {};
+  await loadCust(); if (S.cid) openPerson(S.cid); else render();
+  toast(`${label(c)}: plan ended${refund ? `. Refund ${rs(refund)}` : ''}`, async () => {
+    await sb.from('cpc_customers').update(prev).eq('id', c.id);
+    if (pay.data) await sb.from('cpc_payments').delete().eq('id', pay.data.id);
+    await loadCust(); if (S.cid) openPerson(S.cid); else soft();
+  });
+}
 async function renew(c) {
   const prev = { plan_active: c.plan_active, plan_start: c.plan_start, plan_paid: c.plan_paid };
-  const { error } = await sb.from('cpc_customers').update({ plan_active: true, plan_start: today(), plan_paid: plan() }).eq('id', c.id);
+  const { error } = await sb.from('cpc_customers').update({ plan_active: true, plan_start: today(), plan_paid: plan(), stop_requested_at: null }).eq('id', c.id);
   if (error) { toast(errMsg(error)); return; }
   const pay = await sb.from('cpc_payments').insert({ customer_id: c.id, kind: 'plan', amount: plan() }).select('id').single();
   await loadCust(); render();
@@ -308,7 +379,10 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, v = b.dataset.v, id = b.dataset.id;
   if (ac && ac.state === 'suspended') ac.resume();
-  if (a === 'tab') { S.view = v; window.scrollTo(0, 0); if (v === 'people' || v === 'walkin') loadCust().then(soft); }
+  if (a === 'tab') { S.view = v; S.cid = null; S.sure = ''; window.scrollTo(0, 0); if (v === 'people' || v === 'walkin') loadCust().then(soft); }
+  else if (a === 'person') return openPerson(id);
+  else if (a === 'back') { S.cid = null; S.pd = null; window.scrollTo(0, 0); }
+  else if (a === 'endplan') { const c = custById(id); if (c) return endPlan(c); }
   else if (a === 'meal') { S.meal = v; S.wcart = {}; }
   else if (a === 'of') S.of = v;
   else if (a === 'inc') S.wcart[id] = (S.wcart[id] || 0) + 1;
@@ -316,8 +390,8 @@ document.addEventListener('click', async e => {
   else if (a === 'adv') { const o = order(id); if (o) return setStatus(o, o.status + 1, `${label(o.c)}: ${ST[o.status + 1]}`); }
   else if (a === 'cancel') { const o = order(id); if (o) return setStatus(o, 9, `${label(o.c)}: order cancelled`); }
   else if (a === 'xp') { const o = order(id); if (o) return markPaid(o); }
-  else if (a === 'collect') { const c = custById(id); if (c) return collect(c); }
-  else if (a === 'renew') { const c = custById(id); if (c) return renew(c); }
+  else if (a === 'collect') { const c = custById(id); if (c) { await collect(c); if (S.cid) openPerson(S.cid); } return; }
+  else if (a === 'renew') { const c = custById(id); if (c) { await renew(c); if (S.cid) openPerson(S.cid); } return; }
   else if (a === 'walk') return walkIn();
   else if (a === 'win') return setWin(v);
   else if (a === 'addm') return addDish();
@@ -360,6 +434,11 @@ document.addEventListener('change', async e => {
     const { error } = await sb.from('cpc_settings').update({ [k]: v }).eq('id', 1);
     if (error) { S.set[k] = old; toast(errMsg(error)); soft(); return; }
     toast(`Saved: ${ft(v)}`);
+  } else if (t.dataset.setb) {
+    const k = t.dataset.setb, v = t.checked;
+    const { error } = await sb.from('cpc_settings').update({ [k]: v }).eq('id', 1);
+    if (error) { t.checked = !v; toast(errMsg(error)); return; }
+    S.set[k] = v; await loadCust(); toast(v ? 'Skipped meals now carry forward' : 'Carry-forward turned off'); soft();
   } else if (t.dataset.price) {
     const m = item(t.dataset.price), p = Math.round(+t.value);
     if (!(p > 0) || p === m.price) { t.value = m.price; return; }
