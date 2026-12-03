@@ -9,7 +9,7 @@ const LS = 'cpc-me', ST = ['Received', 'Cooking', 'Ready', 'Served'];
 let me = null;
 try { me = JSON.parse(localStorage.getItem('cpc-me')); } catch (e) {}
 const S = { view: 'menu', back: 'menu', meal: mealNow(), mode: 'parcel', cart: {}, menu: [], set: null, my: null,
-            loading: true, err: '', busy: false, pending: false, formErr: '', open: {}, picked: false, askStop: false };
+            loading: true, err: '', busy: false, pending: false, formErr: '', open: {}, picked: false, askStop: false, sure: null };
 
 const Meal = () => S.meal === 'lunch' ? 'Lunch' : 'Dinner';
 const other = () => S.meal === 'lunch' ? 'dinner' : 'lunch';
@@ -120,11 +120,13 @@ function orderView() {
     return `<div class="card"><div class="row"><span class="pill p">${o.meal === 'lunch' ? 'Lunch' : 'Dinner'} · ${o.mode === 'dine' ? 'Dine-in' : 'Parcel'}</span><small class="mute">Placed ${tm(o.created_at)}</small></div>
     <p class="mute" style="margin:14px 0 0">${x ? 'Status' : o.status < 2 ? 'Estimated time' : o.status === 2 ? 'Status' : 'Done'}</p>
     <div class="big"${x ? ' style="color:var(--bad)"' : ''}>${head}</div>
-    ${x ? `<p class="mute">The canteen cancelled this order. You were not charged.</p>`
+    ${x ? `<p class="mute">This order was cancelled. You were not charged.</p>`
       : `<ul class="track">${ST.map((s, i) => `<li class="${i < o.status || o.status === 3 ? 'done' : i === o.status ? 'now' : ''}"><span></span>${s}</li>`).join('')}</ul>
          ${o.status < 2 && o.ahead ? `<small class="mute">${o.ahead} order${o.ahead > 1 ? 's' : ''} ahead of yours</small>` : ''}`}
     <p class="items">${itTxt(o.items)}</p>
-    <div class="row"><b>${rs(o.total)}</b><small class="mute">${x ? 'Not charged' : chTxt({ cov: o.covered, ext: o.extra }) + (o.extra && o.extra_paid ? ' · paid' : '')}</small></div></div>`;
+    <div class="row"><b>${rs(o.total)}</b><small class="mute">${x ? 'Not charged' : chTxt({ cov: o.covered, ext: o.extra }) + (o.extra && o.extra_paid ? ' · paid' : '')}</small></div>
+    ${o.status === 0 ? `<div class="acts"><button class="btn${S.sure === o.id ? ' pri' : ''}" data-act="cancelorder" data-id="${o.id}">${S.sure === o.id ? 'Tap again to cancel' : 'Cancel order'}</button>${S.sure === o.id ? '<button class="btn" data-act="keeporder">Keep it</button>' : ''}</div>
+      <small class="mute">You can cancel until Sardaarji starts cooking.</small>` : ''}</div>`;
   }).join('') + `<p class="note">This page refreshes by itself. Sardaarji will call ${fmtPh(me.phone)} when it's ready.</p>`;
 }
 
@@ -242,6 +244,15 @@ document.addEventListener('click', async e => {
   else if (a === 'dec') { S.cart[id] = (S.cart[id] || 0) - 1; if (S.cart[id] <= 0) delete S.cart[id]; }
   else if (a === 'place') return place();
   else if (a === 'repeat') { const o = lastOrder(); if (o) { S.cart = {}; o.items.forEach(i => { S.cart[i.id] = i.qty; }); } }
+  else if (a === 'keeporder') S.sure = null;
+  else if (a === 'cancelorder') {
+    const oid = Number(id);
+    if (S.sure !== oid) { S.sure = oid; render(); setTimeout(() => { if (S.sure === oid) { S.sure = null; render(); } }, 6000); return; }
+    S.sure = null;
+    const { error } = await call('cpc_cancel_order', { p_order: oid });
+    await loadMy();
+    toast(error ? error.message : 'Order cancelled. You were not charged.');
+  }
   else if (a === 'stopask') S.askStop = true;
   else if (a === 'signout') { me = null; saveMe(); S.my = null; S.open = {}; S.formErr = ''; S.pending = false; S.view = 'menu'; toast('Signed out on this phone'); }
   else if (a === 'stopno') S.askStop = false;

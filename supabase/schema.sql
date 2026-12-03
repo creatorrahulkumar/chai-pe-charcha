@@ -369,6 +369,21 @@ begin
            order by created_at desc limit 300) o), '[]'::jsonb);
 end $$;
 
+-- PG mate cancels their own order, only while it is still 'Received' (not yet cooking). Nothing is charged.
+create or replace function cpc_cancel_order(p_phone text, p_pin text, p_order bigint)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v jsonb;
+begin
+  v := cpc__check_pin(p_phone, p_pin);
+  if v ? 'error' then return v; end if;
+  update cpc_orders set status = 9
+   where id = p_order and customer_id = (v->>'id')::uuid and status = 0;
+  if not found then
+    return jsonb_build_object('error', 'Sardaarji has already started cooking this one. Please call him to cancel.', 'code', 'late');
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
 -- PG mate asks to leave the monthly plan (or takes the request back). Sardaarji settles it at the counter.
 create or replace function cpc_request_stop(p_phone text, p_pin text, p_stop boolean)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -447,6 +462,7 @@ grant execute on function cpc_login(text, text, text, text, text) to anon, authe
 grant execute on function cpc_request_stop(text, text, boolean) to anon, authenticated;
 grant execute on function cpc_place_order(text, text, text, text, jsonb) to anon, authenticated;
 grant execute on function cpc_my(text, text) to anon, authenticated;
+grant execute on function cpc_cancel_order(text, text, bigint) to anon, authenticated;
 grant execute on function cpc_my_month(text, text, text) to anon, authenticated;
 revoke all on function cpc_admin_window(text, text) from public, anon;
 grant execute on function cpc_admin_window(text, text) to authenticated;

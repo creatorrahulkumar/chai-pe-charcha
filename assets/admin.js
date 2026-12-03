@@ -55,6 +55,10 @@ function goLive() {
   ch = sb.channel('cpc-orders')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'cpc_orders' }, p => {
       if (p.eventType === 'INSERT' && p.new?.status === 0) { beep(); toast('New order'); }
+      if (p.eventType === 'UPDATE' && p.new?.status === 9) {
+        const o = order(p.new.id);
+        if (o && o.status !== 9) { o.status = 9; toast(`${label(o.c)} cancelled their order`); }  // not one he cancelled himself
+      }
       clearTimeout(rt); rt = setTimeout(refresh, 400);
     }).subscribe();
   poll = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 30000);
