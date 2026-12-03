@@ -132,9 +132,9 @@ function meView() {
   const v = me || {};
   return `<h2>Your details</h2><p class="mute" style="margin-top:0">${S.pending ? 'Add these once and your order goes through.' : 'Saved on this phone, so next time ordering takes 2 taps.'}</p>
   <form id="mef" class="card" novalidate>
-    <div class="grid2"><label class="field">Wing<input type="text" name="wing" maxlength="10" placeholder="C" value="${esc(v.wing || '')}" autocapitalize="characters"></label>
-    <label class="field">Flat no.<input type="text" name="flat" maxlength="10" placeholder="2004" value="${esc(v.flat || '')}" autocapitalize="characters"></label></div>
-    <label class="field">Mobile number<div class="ph"><span>+91</span><input type="tel" name="phone" maxlength="14" inputmode="numeric" autocomplete="tel-national" placeholder="98765 43210" value="${esc(v.phone || '')}"></div></label>
+    <div class="grid2"><label class="field">Wing<input type="text" name="wing" maxlength="10" placeholder="B" value="${esc(v.wing || '')}" autocapitalize="characters"></label>
+    <label class="field">Flat no.<input type="text" name="flat" maxlength="10" placeholder="804" value="${esc(v.flat || '')}" autocapitalize="characters"></label></div>
+    <label class="field">Mobile number<div class="ph"><span>+91</span><input type="tel" name="phone" maxlength="14" inputmode="numeric" autocomplete="tel-national" placeholder="8925XXXXXX" value="${esc(v.phone || '')}"></div></label>
     <small class="mute">Sardaarji calls this number when your food is ready.</small>
     <label class="field">Name <span class="mute">(optional)</span><input type="text" name="name" maxlength="40" autocomplete="given-name" value="${esc(v.name || '')}"></label>
     ${S.formErr ? `<p class="err">${esc(S.formErr)}</p>` : ''}
