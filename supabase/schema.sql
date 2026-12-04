@@ -19,7 +19,7 @@ create table if not exists cpc_settings (
   dinner_until   timestamptz,
   eta_base       int  not null default 10,      -- minutes for an order with nobody ahead
   eta_per_order  int  not null default 3,       -- extra minutes per order ahead in the queue
-  carry_forward  boolean not null default true  -- skipped meals add meal_cap to later meals in the same plan month
+  carry_forward  boolean not null default false -- no longer used
 );
 insert into cpc_settings (id) values (1) on conflict do nothing;
 -- (for anyone who ran an earlier version of this file)
@@ -158,13 +158,11 @@ begin
   return v_id;
 end $$;
 
--- How much the plan can still cover for this meal today.
--- carry_forward on : every lunch and dinner since the plan started adds meal_cap; skipped meals carry over.
--- carry_forward off: meal_cap per meal, no carry-over.
--- Never more than what is left of the plan money.
+-- How much the plan can still cover for this meal today:
+-- meal_cap (₹100) per lunch and per dinner, shared by all orders in that meal, never more than what's left of the plan.
 create or replace function cpc__allowance(p_cust uuid, p_meal text)
 returns int language plpgsql stable security definer set search_path = public as $$
-declare s cpc_settings; c cpc_customers; v_used int; v_meal int; v_allow int; v_slots int;
+declare s cpc_settings; c cpc_customers; v_used int; v_meal int;
 begin
   select * into s from cpc_settings where id = 1;
   select * into c from cpc_customers where id = p_cust;
@@ -173,23 +171,9 @@ begin
   end if;
   select coalesce(sum(covered), 0) into v_used
     from cpc_orders where customer_id = c.id and status <> 9 and day >= c.plan_start;
-  if s.carry_forward then
-    -- Meals that count: this meal, plus every earlier lunch / dinner whose order window has
-    -- already closed (so it really was skipped or eaten) and that closed after the plan started.
-    -- Future meals never count, so nothing is borrowed from meals that haven't happened yet.
-    select count(*) into v_slots
-      from generate_series(c.plan_start, cpc__today(), interval '1 day') g(d),
-           (values (1, s.lunch_close), (2, s.dinner_close)) m(ord, cl)
-     where (g.d::date = cpc__today() and m.ord = case when p_meal = 'lunch' then 1 else 2 end)
-        or (((g.d::date + m.cl) at time zone 'Asia/Kolkata') <= now()
-            and ((g.d::date + m.cl) at time zone 'Asia/Kolkata') > coalesce(c.plan_started_at, '-infinity'::timestamptz));
-    v_allow := s.meal_cap * v_slots - v_used;
-  else
-    select coalesce(sum(covered), 0) into v_meal
-      from cpc_orders where customer_id = c.id and status <> 9 and day = cpc__today() and meal = p_meal;
-    v_allow := s.meal_cap - v_meal;
-  end if;
-  return greatest(least(v_allow, c.plan_paid - v_used), 0);
+  select coalesce(sum(covered), 0) into v_meal
+    from cpc_orders where customer_id = c.id and status <> 9 and day = cpc__today() and meal = p_meal;
+  return greatest(least(s.meal_cap - v_meal, c.plan_paid - v_used), 0);
 end $$;
 
 -- Prices are always taken from the menu here, never trusted from the phone.

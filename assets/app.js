@@ -90,8 +90,8 @@ function menuView() {
   if (S.err) return `<div class="empty"><p>${esc(S.err)}</p><button class="btn pri" data-act="retry">Try again</button></div>`;
   const st = win(S.set, S.meal), nm = Meal(), items = S.menu.filter(forMeal), t = cartTot(), n = cartN();
   const act = (S.my?.today || []).find(o => o.meal === S.meal && o.status < 3);
-  const a = allow(), carried = a > cap();
-  const sub = onPlan() ? `Your plan covers ${rs(a)} this ${nm.toLowerCase()}${carried ? ' (with skipped meals)' : ''}` : signed() ? 'Pay at the counter' : 'Monthly plan or pay per meal';
+  const a = allow();
+  const sub = onPlan() ? `Your plan covers ${rs(a)} this ${nm.toLowerCase()}` : signed() ? 'Pay at the counter' : 'Monthly plan or pay per meal';
   const rep = !n && lastOrder();
   const hero = st === 'open'
     ? { k: `${nm} orders are open`, h: `Order by <span style="white-space:nowrap">${esc(tm(until()))}</span>`, s: sub }
@@ -141,7 +141,6 @@ function walletView() {
     : S.askStop
       ? `<div class="card wstop"><b>Stop your monthly plan?</b><p class="mute" style="margin:4px 0 0;font-size:14px">Sardaarji will see your request and refund the unused ${rs(Math.max(m.balance, 0))} at the counter.</p><div class="acts"><button class="btn pri" data-act="stopyes">Yes, stop my plan</button><button class="btn" data-act="stopno">No, keep it</button></div></div>`
       : '';
-  const pl = hasPlan ? planLog(m) : null;
   const top = hasPlan
     ? `<small class="mute">Monthly plan · ${dl > 0 ? 'left this month' : 'plan ended'}</small><div class="big">${rs(Math.max(m.balance, 0))}</div>
       <div class="meter"><i style="width:${Math.min(100, c.plan_paid ? m.used / c.plan_paid * 100 : 0)}%"></i></div><small class="mute">${rs(m.used)} used of ${rs(c.plan_paid)} paid</small>
@@ -149,13 +148,11 @@ function walletView() {
       ${dl <= 3 ? `<p class="err">${dl > 0 ? `Renews on ${fd(c.renew_on)}.` : 'Your plan has ended.'} Pay ${rs(S.set?.plan_price ?? 3300)} to Sardaarji to continue.</p>` : ''}`
     : `<small class="mute">Pay per meal · to pay</small><div class="big" style="color:${m.due ? 'var(--bad)' : 'inherit'}">${rs(m.due)}</div><small class="mute">Want the monthly plan at ${rs(S.set?.plan_price ?? 3300)}? Ask Sardaarji.</small>`;
   return `<h2>My wallet</h2>${whoRow()}<div class="card">${top}</div>
-  ${live ? `<p class="mute" style="font-size:14px">${m.carry_forward
-      ? `Your plan covers ${rs(cap())} a meal, and skipped meals carry forward. Right now it covers <b>${rs(allow('lunch'))}</b> at lunch and <b>${rs(allow('dinner'))}</b> at dinner. Anything above that is extra due.`
-      : `Your plan covers up to ${rs(cap())} a meal. Anything above that is added to extra due.`}</p>` : ''}
+  ${live ? `<p class="mute" style="font-size:14px">Your plan covers up to ${rs(cap())} a meal. Anything above that is extra due, paid at the counter.</p>` : ''}
   ${stopBox}
   <h2 style="margin-top:18px">${hasPlan ? 'This plan month' : 'Last 30 days'}</h2>
-  ${hasPlan ? `<p class="mute" style="font-size:14px;margin:-6px 0 0">${m.log.length} meal${m.log.length === 1 ? '' : 's'} eaten${pl.skipped ? ` · ${pl.skipped} skipped` : ''}</p>${pl.html || '<p class="empty">No meals yet.</p>'}`
-    : m.log.length ? logList(m.log) : '<p class="empty">No meals yet.</p>'}
+  ${hasPlan ? `<p class="mute" style="font-size:14px;margin:-6px 0 0">${m.log.length} meal${m.log.length === 1 ? '' : 's'} this plan month</p>` : ''}
+  ${m.log.length ? logList(m.log) : '<p class="empty">No meals yet.</p>'}
   ${live && !c.stop_requested_at && !S.askStop ? `<p class="note"><button class="link" data-act="stopask">Stop my monthly plan</button></p>` : ''}
   ${(m.months || []).length ? `<h2 style="margin-top:24px">Earlier months</h2>${m.months.map(x => `<button class="mbtn" data-act="month" data-v="${esc(x.month)}" aria-expanded="${!!S.open[x.month]}">
       <span><b>${monthName(x.month)}</b><small class="mute">${x.meals} meal${x.meals > 1 ? 's' : ''}${x.covered ? ` · ${rs(x.covered)} from plan` : ''}</small></span>
@@ -167,27 +164,6 @@ const logRow = o => `<li><span><b class="ml">${ML(o.meal)}</b>${itTxt(o.items)}$
 function logList(list) {
   const days = [...new Set(list.map(o => o.day))];
   return days.map(d => `<p class="day">${fdw(d)}</p><ul class="log">${list.filter(o => o.day === d).map(logRow).join('')}</ul>`).join('');
-}
-const afterStart = (c, day, meal) => {
-  if (!c.plan_started_at) return true;
-  const [h, mi] = String(S.set?.[meal + '_close'] || '23:59').split(':').map(Number), [Y, M, D] = day.split('-').map(Number);
-  return new Date(Y, M - 1, D, h, mi) > new Date(c.plan_started_at);
-};
-// Plan month, day by day, with skipped lunches and dinners marked
-function planLog(m) {
-  const start = m.customer.plan_start, t = today(), days = [];
-  for (let i = 0, d = new Date(); i < 40; i++, d.setDate(d.getDate() - 1)) { const k = dk(d); if (k < start) break; days.push(k); }
-  let skipped = 0;
-  const html = days.map(day => {
-    const rows = ['lunch', 'dinner'].flatMap(ml => {
-      const os = m.log.filter(o => o.day === day && o.meal === ml);
-      if (os.length) return os.map(logRow);
-      if (day < t && afterStart(m.customer, day, ml)) { skipped++; return [`<li class="skip"><span><b class="ml">${ML(ml)}</b>Skipped</span><span class="r">${m.carry_forward ? `+${rs(cap())} carried` : ''}</span></li>`]; }
-      return [];
-    });
-    return rows.length ? `<p class="day">${fdw(day)}</p><ul class="log">${rows.join('')}</ul>` : '';
-  }).join('');
-  return { html, skipped };
 }
 
 function meView() {

@@ -161,8 +161,7 @@ function menuView() {
   <div class="card"><b>Timings</b><p class="mute" style="margin:4px 0 0;font-size:14px">PG mates see when the menu usually comes out. Orders close by themselves at the cutoff.</p>
     <div class="grid2">${[['lunch_from', 'Lunch menu around'], ['lunch_close', 'Lunch orders close'], ['dinner_from', 'Dinner menu around'], ['dinner_close', 'Dinner orders close']]
       .map(([k, l]) => `<label class="field">${l}<input type="time" data-set="${k}" value="${esc(String(S.set?.[k] || '').slice(0, 5))}"></label>`).join('')}</div>
-    <div class="row" style="margin-top:14px;flex-wrap:nowrap"><span><b style="font-size:15px">Skipped meals carry forward</b><small class="mute" style="display:block">On: if someone skips a meal, their plan covers an extra ${rs(cap())} at a later meal. Off: ${rs(cap())} per meal, no carry-over.</small></span>
-    <label class="sw"><input type="checkbox" data-setb="carry_forward"${S.set?.carry_forward ? ' checked' : ''} aria-label="Skipped meals carry forward"><i></i></label></div></div>
+</div>
   <div class="card"><b>Post the menu in the WhatsApp group</b><pre>${esc(shareTxt())}</pre>
     <div class="acts"><button class="btn" data-act="copy">Copy text</button><a class="btn pri" href="${esc(wa('', shareTxt()))}" target="_blank" rel="noopener">Open WhatsApp</a></div></div>`;
 }
@@ -225,19 +224,12 @@ function personView() {
   const spent = inPlan.reduce((s, o) => s + o.total, 0), fav = {};
   os.forEach(o => o.items.forEach(i => { fav[i.name] = (fav[i.name] || 0) + i.qty; }));
   const top = Object.entries(fav).sort((x, y) => y[1] - x[1])[0];
-  let skipped = 0;
-  if (has) for (let d = new Date(c.plan_start + 'T00:00'); dkey(d) < today(); d.setDate(d.getDate() + 1)) ['lunch', 'dinner'].forEach(m => { if (slotAfterStart(c, dkey(d), m) && !os.some(o => o.day === dkey(d) && o.meal === m)) skipped++; });
   const days = [...new Set(os.map(o => o.day))];
-  return head + planCard + `<div class="stats" style="margin:0 0 6px"><div><small>${has ? 'Meals this plan' : 'Meals, 30 days'}</small><b>${inPlan.length}</b></div><div><small>${has ? 'Skipped' : 'Avg meal'}</small><b>${has ? skipped : rs(inPlan.length ? spent / inPlan.length : 0)}</b></div><div><small>Favourite</small><b style="font-size:14px;white-space:normal">${top ? esc(top[0]) : '–'}</b></div></div>
+  return head + planCard + `<div class="stats" style="margin:0 0 6px"><div><small>${has ? 'Meals this plan' : 'Meals, 30 days'}</small><b>${inPlan.length}</b></div><div><small>Avg meal</small><b>${rs(inPlan.length ? spent / inPlan.length : 0)}</b></div><div><small>Favourite</small><b style="font-size:14px;white-space:normal">${top ? esc(top[0]) : '–'}</b></div></div>
   <h2 style="margin-top:18px">Meals</h2>
   ${days.length ? days.map(d => `<p class="day">${fdw(d)}</p><ul class="log">${os.filter(o => o.day === d).map(o => `<li><span><b class="ml">${ML(o.meal)}</b>${itTxt(o.items)} <small class="mute">· ${o.mode === 'dine' ? 'dine-in' : 'parcel'}</small></span><span class="r">${rs(o.total)}${o.extra ? `<br><small style="color:${o.extra_paid ? 'var(--ok)' : 'var(--bad)'}">+${rs(o.extra)} ${o.extra_paid ? 'paid' : 'due'}</small>` : ''}</span></li>`).join('')}</ul>`).join('') : '<p class="empty">No meals yet.</p>'}
   ${S.pd.pays.length ? `<h2 style="margin-top:22px">Payments</h2><ul class="log">${S.pd.pays.map(p => `<li><span>${fdw(localDay(p.created_at))} · ${p.kind === 'plan' ? 'Monthly plan' : p.kind === 'refund' ? 'Refund' : 'Extra'}</span><span class="r" style="color:${p.amount < 0 ? 'var(--bad)' : 'var(--ok)'}">${p.amount < 0 ? '−' : '+'}${rs(Math.abs(p.amount))}</span></li>`).join('')}</ul>` : ''}`;
 }
-const slotAfterStart = (c, day, meal) => {
-  if (!c.plan_started_at) return true;
-  const [h, m] = String(S.set?.[meal + '_close'] || '23:59').split(':').map(Number), [Y, M, D] = day.split('-').map(Number);
-  return new Date(Y, M - 1, D, h, m) > new Date(c.plan_started_at);
-};
 const dkey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const localDay = t => dkey(new Date(t));
 const monthAgo = () => { const d = new Date(); d.setDate(d.getDate() - 30); return dkey(d); };
@@ -453,11 +445,6 @@ document.addEventListener('change', async e => {
     const { error } = await sb.from('cpc_settings').update({ [k]: v }).eq('id', 1);
     if (error) { S.set[k] = old; toast(errMsg(error)); soft(); return; }
     toast(`Saved: ${ft(v)}`);
-  } else if (t.dataset.setb) {
-    const k = t.dataset.setb, v = t.checked;
-    const { error } = await sb.from('cpc_settings').update({ [k]: v }).eq('id', 1);
-    if (error) { t.checked = !v; toast(errMsg(error)); return; }
-    S.set[k] = v; await loadCust(); toast(v ? 'Skipped meals now carry forward' : 'Carry-forward turned off'); soft();
   } else if (t.dataset.price) {
     const m = item(t.dataset.price), p = Math.round(+t.value);
     if (!(p > 0) || p === m.price) { t.value = m.price; return; }

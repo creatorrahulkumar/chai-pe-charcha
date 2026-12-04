@@ -3,7 +3,7 @@
 Ordering and monthly-plan tracking for the Chai pe Charcha canteen.
 
 - **PG mates** (`/`) see the menu, order in two taps, track their order with an ETA, and check their plan wallet. They enter wing, flat and mobile number once. Name is optional. The details are saved on their phone.
-- **PG mates** also see their full history: every meal of the current plan month, plus one line for each earlier month that opens to show the orders.
+- **PG mates** also see their full history, day by day: every meal of the current plan month, plus one line for each earlier month that opens to show the orders.
 - **Sardaarji** (`/sardaarji`, or `/counter`) logs in with a password. He gets a live orders board with a ding for each new order, one-tap Call and WhatsApp buttons, a menu on/off switch, customer dues and renewals, and walk-in logging.
 
 ## Ordering windows
@@ -29,12 +29,12 @@ Plain HTML, CSS and JS (no build step) on Netlify, with Supabase as the database
 - Sardaarji can also end anyone's plan from their details page.
 
 ## Customer details (counter)
-Search by flat in any style (`B804`, `b-804`, `804`), by name or by number. Tap a person to see their plan, what it covers today, meals, skipped meals, favourite dish, every order by date, and their payments.
+Search by flat in any style (`B804`, `b-804`, `804`), by name or by number. Tap a person to see their plan, what it covers today, meals, average meal, favourite dish, every order by date, and their payments.
 
 ## The money rule
 
-- The monthly plan (₹3,300 for 30 days) covers **₹100 per meal**.
-- **Skipped meals carry forward** (Sardaarji can switch this off in Menu → Timings). Skip yesterday's dinner, and today's lunch is covered up to ₹200. It can never cover more than what's left of the plan money.
+- The monthly plan (₹3,300 for 30 days) covers **₹100 per meal** (one lunch, one dinner). Two orders in the same meal share that ₹100.
+- Skipped meals do **not** carry forward. Every meal is simply ₹100 from the plan.
 - Anything above that is **extra due**, to be paid at the counter. For pay-per-meal customers, the whole bill is extra due.
 - Prices are always taken from the menu in the database, never from the phone.
 - Cancelled orders are never charged.
