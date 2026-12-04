@@ -54,7 +54,7 @@ window.CPC = (() => {
   let tt;
   function toast(msg, undo) {
     const t = document.getElementById('toast');
-    t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ''}`;
+    t.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button type="button">${esc(window.CPC_UNDO || 'Undo')}</button>` : ''}`;
     t.hidden = false;
     clearTimeout(tt);
     tt = setTimeout(() => { t.hidden = true; }, 5000);

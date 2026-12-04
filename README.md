@@ -6,6 +6,12 @@ Ordering and monthly-plan tracking for the Chai pe Charcha canteen.
 - **PG mates** also see their full history, day by day: every meal of the current plan month, plus one line for each earlier month that opens to show the orders.
 - **Sardaarji** (`/sardaarji`, or `/counter`) logs in with a password. He gets a live orders board with a ding for each new order, one-tap Call and WhatsApp buttons, a menu on/off switch, customer dues and renewals, and walk-in logging.
 
+## Simple counter (Sardaarji's default)
+`/sardaarji` opens in a **simple Hindi view**: one big open/close switch, a "बनाना है" (to cook) list, and big order cards showing the flat number, the dishes, the money tag ("₹40 लेना है" → tap → "₹40 मिल गया ✓") and one **तैयार ✓** (ready) button. Ready orders move to the side list with a Call button, and they're marked served automatically an hour after the meal's cutoff. **आज का हिसाब** shows the day like a registry.
+- **और ☰** opens Full view, Menu, Customers, Walk-in and Log out. **Full view** is the original counter. Its **Simple view** button switches back. The choice is remembered on each device.
+- **EN / हि** switches the language on that device.
+- On a laptop (900px+ wide) the cards spread into columns, with the ready list beside them.
+
 ## Ordering windows
 
 Ordering is **closed until Sardaarji opens it**. Before that, PG mates see "Lunch menu isn't out yet · usually around 12:00 pm".

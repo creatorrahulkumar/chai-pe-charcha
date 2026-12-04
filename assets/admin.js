@@ -2,11 +2,14 @@
 {
 const { CFG, sb, fdw, syncClock, esc, rs, fd, tm, ft, win, pastClose, today, toast, KUL, itTxt, itPlain, mealNow, fmtPh, cleanPh, validPh, wa, errMsg, missing } = CPC;
 const main = document.getElementById('main'), nav = document.getElementById('nav'), hact = document.getElementById('hact');
+document.body.classList.add('counter');
 
 if (!sb) { main.innerHTML = missing; nav.hidden = true; } else {
 
 const ST = ['Received', 'Cooking', 'Ready', 'Served'], NEXT = ['Start cooking', 'Mark ready', 'Mark served'];
-const S = { auth: false, booting: true, busy: false, err: '', view: 'orders', meal: mealNow(), of: 'active',
+const LSK = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const LSS = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const S = { mode: LSK('cpc-mode') || 'simple', lang: LSK('cpc-lang') || 'hi', more: false, sview: 'orders', auth: false, booting: true, busy: false, err: '', view: 'orders', meal: mealNow(), of: 'active',
             orders: [], menu: [], cust: [], set: null, q: '', cid: null, pd: null, sure: '', w: { phone: '', name: '', wing: '', flat: '' }, wcart: {} };
 
 const Meal = () => S.meal === 'lunch' ? 'Lunch' : 'Dinner';
@@ -38,7 +41,7 @@ async function loadOrders() {
 async function loadMenu() { const { data } = await sb.from('cpc_menu').select('*').order('sort').order('name'); if (data) S.menu = data; }
 async function loadCust() { const { data } = await sb.rpc('cpc_admin_customers'); if (data) S.cust = data; }
 async function loadSet() { const [{ data }] = await Promise.all([sb.from('cpc_settings').select('*').single(), syncClock()]); if (data) S.set = data; }
-async function refresh() { await Promise.all([loadOrders(), loadCust(), loadSet()]); soft(); }
+async function refresh() { await Promise.all([loadOrders(), loadCust(), loadSet()]); await autoServe(); soft(); }
 const soft = () => { const a = document.activeElement; if (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) return; render(); };
 
 let ac;
@@ -57,7 +60,7 @@ function goLive() {
   if (ch) return;
   ch = sb.channel('cpc-orders')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'cpc_orders' }, p => {
-      if (p.eventType === 'INSERT' && p.new?.status === 0) { beep(); toast('New order'); }
+      if (p.eventType === 'INSERT' && p.new?.status === 0) { beep(); toast(t('newOrder')); }
       if (p.eventType === 'UPDATE' && p.new?.status === 9) {
         const o = order(p.new.id);
         if (o && o.status !== 9) { o.status = 9; toast(`${label(o.c)} cancelled their order`); }  // not one he cancelled himself
@@ -282,8 +285,94 @@ function walkView() {
   <div id="wbar">${wBar()}</div>`;
 }
 
+// ================= Simple counter (Sardaarji's default) =================
+const TX = {
+  hi: { lunch: 'दोपहर', dinner: 'रात', open: 'ऑर्डर चालू हैं', closesAt: t => `${t} पर अपने आप बंद होंगे`, stop: 'बंद करें',
+        closed: 'ऑर्डर बंद हैं', notYet: 'ऑर्डर अभी चालू नहीं हुए', openBtn: 'ऑर्डर चालू करें', open30: '30 मिनट के लिए चालू करें', plus30: '+30 मिनट',
+        cook: 'बनाना है', fresh: 'नए ऑर्डर', ready: 'तैयार', readyBtn: 'तैयार ✓', plan: 'प्लान ✓', take: n => `₹${n} लेना है`, got: n => `₹${n} मिल गया ✓`,
+        parcel: 'पार्सल', dine: 'यहीं खाएंगे', call: 'कॉल', cancel: 'रद्द', sure: 'पक्का रद्द?', none: 'अभी कोई नया ऑर्डर नहीं', noneReady: 'अभी कुछ तैयार नहीं',
+        hisaab: 'आज का हिसाब', more: 'और', full: 'पूरा व्यू', menu: 'मेनू', people: 'ग्राहक', walkin: 'वॉक-इन', logout: 'लॉग आउट', close: 'बंद',
+        doneMsg: f => `${f} तैयार`, paidMsg: n => `₹${n} मिल गया`, cancelMsg: f => `${f} का ऑर्डर रद्द`, total: 'कुल', planPaid: 'प्लान से', cash: 'नकद / अतिरिक्त', due: 'बाकी',
+        nobody: 'आज अभी तक कोई ऑर्डर नहीं', allPaid: 'सब पैसे मिल गए ✓', back: '← वापस', newOrder: 'नया ऑर्डर!', meals: 'खाने' },
+  en: { lunch: 'Lunch', dinner: 'Dinner', open: 'Orders are open', closesAt: t => `Closes by itself at ${t}`, stop: 'Stop',
+        closed: 'Orders are closed', notYet: 'Orders not open yet', openBtn: 'Open orders', open30: 'Open for 30 minutes', plus30: '+30 min',
+        cook: 'To cook', fresh: 'New orders', ready: 'Ready', readyBtn: 'Ready ✓', plan: 'Plan ✓', take: n => `₹${n} to collect`, got: n => `₹${n} received ✓`,
+        parcel: 'Parcel', dine: 'Dine-in', call: 'Call', cancel: 'Cancel', sure: 'Sure? Cancel', none: 'No new orders right now', noneReady: 'Nothing ready yet',
+        hisaab: "Today's summary", more: 'More', full: 'Full view', menu: 'Menu', people: 'Customers', walkin: 'Walk-in', logout: 'Log out', close: 'Close',
+        doneMsg: f => `${f} ready`, paidMsg: n => `₹${n} received`, cancelMsg: f => `${f} order cancelled`, total: 'Total', planPaid: 'From plans', cash: 'Cash / extra', due: 'Still to collect',
+        nobody: 'No orders yet today', allPaid: 'Everything collected ✓', back: '← Back', newOrder: 'New order!', meals: 'meals' } };
+const t = k => TX[S.lang][k] ?? TX.en[k];
+const flat = c => loc(c) || fmtPh(c?.phone) || '–';
+function sCard(o) {
+  const c = o.c || {}, sureC = S.sure === 'sc' + o.id;
+  const money = o.extra ? (o.extra_paid ? `<span class="smoney ok">${t('got')(o.extra)}</span>` : `<button class="smoney bad" data-act="sxp" data-id="${o.id}">${t('take')(o.extra)}</button>`) : `<span class="smoney ok">${t('plan')}</span>`;
+  return `<div class="scard"><div class="row"><span class="sflat">${esc(flat(c))}</span><span class="pill${o.mode === 'dine' ? '' : ' p'}">${o.mode === 'dine' ? t('dine') : t('parcel')}</span></div>
+    <small class="mute">${esc(c.name || '')}${c.name ? ' · ' : ''}${tm(o.created_at)}</small>
+    <p class="sitems">${itTxt(o.items)}</p>
+    <div class="row">${money}<button class="slink${sureC ? ' warn' : ''}" data-act="scancel" data-id="${o.id}">${sureC ? t('sure') : t('cancel')}</button></div>
+    <button class="sready" data-act="sready" data-id="${o.id}">${t('readyBtn')}</button></div>`;
+}
+function sReadyRow(o) {
+  const c = o.c || {};
+  return `<div class="srow"><span><b class="sflat sm">${esc(flat(c))}</b> <span class="mute">${itTxt(o.items)}</span></span>
+    <span class="acts" style="margin:0">${o.extra && !o.extra_paid ? `<button class="smoney bad" data-act="sxp" data-id="${o.id}">${t('take')(o.extra)}</button>` : ''}
+    ${c.phone ? `<a class="btn" href="tel:+91${esc(c.phone)}">${t('call')}</a>` : ''}</span></div>`;
+}
+function simpleView() {
+  if (S.sview === 'hisaab') return hisaabView();
+  const st = win(S.set, S.meal), L = live(), fresh = L.filter(o => o.status < 2), ready = L.filter(o => o.status === 2);
+  const agg = {}; fresh.forEach(o => o.items.forEach(i => { agg[i.name] = (agg[i.name] || 0) + i.qty; }));
+  const late = pastClose(S.set, S.meal);
+  const sw = st === 'open'
+    ? `<div class="sswitch on"><div><b>🟢 ${t('open')}</b><small>${t('closesAt')(tm(S.set[S.meal + '_until']))}</small></div>
+        <div class="acts" style="margin:0"><button class="btn" data-act="win" data-v="extend">${t('plus30')}</button><button class="btn pri" data-act="win" data-v="stop">${t('stop')}</button></div></div>`
+    : `<button class="sswitch off" data-act="win" data-v="open"${S.busy ? ' disabled' : ''}><div><b>🔴 ${st === 'closed' ? t('closed') : t('notYet')}</b><small>${late ? t('open30') : t('openBtn')} →</small></div></button>`;
+  return `${S.more ? moreView() : ''}
+  <div class="sbar"><div class="seg" role="group" style="margin:0;flex:1">${['lunch', 'dinner'].map(m => `<button data-act="meal" data-v="${m}" aria-pressed="${S.meal === m}">${t(m)}${win(S.set, m) === 'open' ? ' <i class="dot"></i>' : ''}</button>`).join('')}</div></div>
+  ${sw}
+  ${Object.keys(agg).length ? `<div class="scook"><span class="mute">${t('cook')}:</span> ${Object.entries(agg).sort((a, b) => b[1] - a[1]).map(([n, q]) => `<span><b>${q}</b> ${esc(n)}</span>`).join('')}</div>` : ''}
+  <div class="slayout"><section><h2>${t('fresh')} · ${fresh.length}</h2>
+    ${fresh.length ? `<div class="sgrid">${fresh.map(sCard).join('')}</div>` : `<p class="empty">${t('none')}</p>`}</section>
+    <section class="sside"><h2>${t('ready')} · ${ready.length}</h2>
+    ${ready.length ? ready.slice().reverse().map(sReadyRow).join('') : `<p class="empty" style="padding:16px">${t('noneReady')}</p>`}
+    <button class="btn wide" data-act="shisaab">📒 ${t('hisaab')}</button></section></div>`;
+}
+function hisaabView() {
+  const all = S.orders.filter(o => o.status !== 9);
+  const sum = f => all.reduce((s, o) => s + f(o), 0);
+  const plan = sum(o => o.covered), extra = sum(o => o.extra), pend = sum(o => o.extra_paid ? 0 : o.extra);
+  const block = meal => { const os = all.filter(o => o.meal === meal); return os.length ? `<h2 style="margin-top:18px">${t(meal)} · ${os.length}</h2><ul class="log">${os.map(o => `<li><span><b class="sflat sm">${esc(flat(o.c))}</b> ${itTxt(o.items)}</span><span class="r">${rs(o.total)}<br><small style="color:${!o.extra ? 'var(--ok)' : o.extra_paid ? 'var(--ok)' : 'var(--bad)'}">${!o.extra ? t('plan') : o.extra_paid ? t('got')(o.extra) : t('take')(o.extra)}</small></span></li>`).join('')}</ul>` : ''; };
+  return `<button class="link" data-act="sback" style="padding:0">${t('back')}</button><h2 style="margin-top:6px">📒 ${t('hisaab')} · ${fd(today())}</h2>
+  <div class="stats"><div><small>${t('meals')}</small><b>${all.length}</b></div><div><small>${t('planPaid')}</small><b>${rs(plan)}</b></div><div><small>${t('cash')}</small><b>${rs(extra)}</b></div></div>
+  ${pend ? `<p class="err" style="font-size:18px">${t('due')}: ${rs(pend)}</p>` : all.length ? `<p style="color:var(--ok);font-weight:700">${t('allPaid')}</p>` : ''}
+  ${all.length ? block('lunch') + block('dinner') : `<p class="empty">${t('nobody')}</p>`}`;
+}
+function moreView() {
+  return `<div class="card smore">${[['full', t('full')], ['menu', t('menu')], ['people', t('people')], ['walkin', t('walkin')], ['hisaab', t('hisaab')]]
+    .map(([k, l]) => `<button class="btn" data-act="smore" data-v="${k}">${l}</button>`).join('')}
+    <button class="btn" data-act="logout">${t('logout')}</button><button class="btn" data-act="smoreclose">${t('close')} ✕</button></div>`;
+}
+// Ready orders are marked served by themselves an hour after that meal's cutoff
+let autoBusy = false;
+async function autoServe() {
+  if (autoBusy || !S.set) return;
+  const ids = S.orders.filter(o => o.status === 2 && pastClose({ ...S.set, [o.meal + '_close']: addHour(S.set[o.meal + '_close']) }, o.meal)).map(o => o.id);
+  if (!ids.length) return;
+  autoBusy = true;
+  const { error } = await sb.from('cpc_orders').update({ status: 3 }).in('id', ids);
+  if (!error) S.orders.forEach(o => { if (ids.includes(o.id)) o.status = 3; });
+  autoBusy = false;
+}
+const addHour = tt => { const [h, m] = String(tt || '23:00').split(':').map(Number); return `${Math.min(h + 1, 23)}:${String(m).padStart(2, '0')}:00`; };
+
 function render() {
-  hact.innerHTML = S.auth ? '<button class="hbtn" data-act="logout">Log out</button>' : '';
+  document.body.classList.toggle('counter-simple', S.auth && S.mode === 'simple');
+  window.CPC_UNDO = S.mode === 'simple' && S.lang === 'hi' ? 'वापस' : 'Undo';
+  if (S.auth && S.mode === 'simple') {
+    hact.innerHTML = `<button class="hbtn" data-act="lang">${S.lang === 'hi' ? 'EN' : 'हि'}</button> <button class="hbtn" data-act="smoreopen">${t('more')} ☰</button>`;
+    nav.hidden = true; main.innerHTML = simpleView(); return;
+  }
+  hact.innerHTML = S.auth ? '<button class="hbtn" data-act="simple">Simple view</button> <button class="hbtn" data-act="logout">Log out</button>' : '';
   if (S.booting) { nav.hidden = true; main.innerHTML = '<p class="empty">Opening the counter…</p>'; return; }
   if (!S.auth) { nav.hidden = true; main.innerHTML = loginView(); return; }
   nav.hidden = false;
@@ -305,7 +394,7 @@ async function setStatus(o, st, msg) {
     if (st === 9) loadCust().then(soft);
   });
 }
-async function markPaid(o) {
+async function markPaid(o, msg) {
   o.extra_paid = true; render();
   const [{ error }, pay] = await Promise.all([
     sb.from('cpc_orders').update({ extra_paid: true }).eq('id', o.id),
@@ -313,7 +402,7 @@ async function markPaid(o) {
   ]);
   if (error) { o.extra_paid = false; toast(errMsg(error)); render(); return; }
   loadCust().then(soft);
-  toast(`${rs(o.extra)} marked as paid`, async () => {
+  toast(msg || `${rs(o.extra)} marked as paid`, async () => {
     o.extra_paid = false; render();
     await sb.from('cpc_orders').update({ extra_paid: false }).eq('id', o.id);
     if (pay.data) await sb.from('cpc_payments').delete().eq('id', pay.data.id);
@@ -391,7 +480,8 @@ async function setWin(action) {
   if (error || !data) { toast(errMsg(error)); render(); return; }
   await syncClock(); S.set = data; render();
   const u = tm(data[S.meal + '_until']);
-  toast(action === 'stop' ? `${Meal()} orders stopped` : action === 'extend' ? `Open till ${u}` : `${Meal()} orders are open till ${u}. Now post the menu.`);
+  if (S.mode === 'simple') toast(action === 'stop' ? t('closed') : `${t('open')} · ${t('closesAt')(u)}`);
+  else toast(action === 'stop' ? `${Meal()} orders stopped` : action === 'extend' ? `Open till ${u}` : `${Meal()} orders are open till ${u}. Now post the menu.`);
 }
 async function addDish() {
   const name = document.getElementById('nn').value.trim(), price = +document.getElementById('np').value, meal = document.getElementById('nm').value;
@@ -406,7 +496,21 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, v = b.dataset.v, id = b.dataset.id;
   if (ac && ac.state === 'suspended') ac.resume();
-  if (a === 'tab') { S.view = v; S.cid = null; S.sure = ''; window.scrollTo(0, 0); if (v === 'people' || v === 'walkin') loadCust().then(soft); }
+  if (a === 'lang') { S.lang = S.lang === 'hi' ? 'en' : 'hi'; LSS('cpc-lang', S.lang); }
+  else if (a === 'smoreopen') { S.more = !S.more; window.scrollTo(0, 0); }
+  else if (a === 'smoreclose') S.more = false;
+  else if (a === 'smore') { S.more = false; if (v === 'hisaab') { S.sview = 'hisaab'; } else { S.mode = 'full'; LSS('cpc-mode', 'full'); S.view = v === 'full' ? 'orders' : v; S.cid = null; if (v === 'people' || v === 'walkin') loadCust().then(soft); } window.scrollTo(0, 0); }
+  else if (a === 'simple') { S.mode = 'simple'; LSS('cpc-mode', 'simple'); S.sview = 'orders'; window.scrollTo(0, 0); }
+  else if (a === 'shisaab') { S.sview = 'hisaab'; window.scrollTo(0, 0); }
+  else if (a === 'sback') { S.sview = 'orders'; window.scrollTo(0, 0); }
+  else if (a === 'sready') { const o = order(id); if (o) return setStatus(o, 2, t('doneMsg')(flat(o.c))); }
+  else if (a === 'sxp') { const o = order(id); if (o) return markPaid(o, t('paidMsg')(o.extra)); }
+  else if (a === 'scancel') {
+    const o = order(id); if (!o) return;
+    if (S.sure !== 'sc' + id) { S.sure = 'sc' + id; render(); setTimeout(() => { if (S.sure === 'sc' + id) { S.sure = ''; soft(); } }, 5000); return; }
+    S.sure = ''; return setStatus(o, 9, t('cancelMsg')(flat(o.c)));
+  }
+  else if (a === 'tab') { S.view = v; S.cid = null; S.sure = ''; window.scrollTo(0, 0); if (v === 'people' || v === 'walkin') loadCust().then(soft); }
   else if (a === 'person') return openPerson(id);
   else if (a === 'back') { S.cid = null; S.pd = null; window.scrollTo(0, 0); }
   else if (a === 'endplan') { const c = custById(id); if (c) return endPlan(c); }
@@ -439,6 +543,7 @@ document.addEventListener('click', async e => {
     return;
   }
   else if (a === 'logout') {
+    S.more = false;
     await sb.auth.signOut(); if (ch) { sb.removeChannel(ch); ch = null; } clearInterval(poll);
     S.auth = false; S.err = '';
   }
