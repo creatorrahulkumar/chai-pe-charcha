@@ -25,7 +25,7 @@ Plain HTML, CSS and JS (no build step) on Netlify, with Supabase as the database
 
 ## Joining the plan / already on the plan
 - Right after a PG mate sets their PIN, the app asks: **already paid this month**, **want to join**, or **pay per meal**. The same options are in the Wallet later.
-- **Already paid:** they enter the plan start date, the amount paid, and the main dish for each lunch and dinner since then. This goes to Sardaarji as **Check plan details**. **Nothing changes in their wallet until he taps Approve.** Approving starts the plan from that date and records those meals with the ₹100-per-meal rule. Extras on those meals are marked as already paid. **Not correct** sends it back, so they can fix it and send it again.
+- **Already paid:** they enter the plan start date, the amount paid, and what they ate at each lunch and dinner since then. Each meal can have several items (dish, qty, price each); menu dishes are suggested, anything else can be typed. **Saving starts their plan right away** and records those meals with the ₹100-per-meal rule (extras marked as already paid). It can only be done once, while they're not on a plan. Sardaarji sees an **Added own plan** tag and a note with exactly what they entered.
 - **Want to join:** shows on the counter as **Wants to join**. Once they pay, he taps **Start plan**.
 
 ## Leaving the plan

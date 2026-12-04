@@ -25,7 +25,7 @@ const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const ML = m => m === 'lunch' ? 'Lunch' : 'Dinner';
 const wantsStop = c => !!(c.stop_requested_at && c.plan_active);
 const wantsJoin = c => !!(c.join_requested_at && !c.plan_active);
-const hasClaim = c => !!c.claim;
+const hasClaim = c => !!(c.claim && c.claim.status === 'pending');
 const needsYou = c => wantsStop(c) || wantsJoin(c) || hasClaim(c);
 
 // ---------- data ----------
@@ -175,7 +175,7 @@ function peopleList() {
     .sort((a, b) => (needsYou(b) - needsYou(a)) || (wantsStop(b) - wantsStop(a)) || ((b.due > 0) - (a.due > 0)) || ((a.plan_active ? a.days_left ?? 99 : 99) - (b.plan_active ? b.days_left ?? 99 : 99)));
   return list.map(c => {
     const has = c.plan_active && c.plan_start, flag = has && c.days_left <= 3;
-    return `<div class="card"><button class="pbtn" data-act="person" data-id="${esc(c.id)}"><span class="row"><b>${esc(label(c))}</b><span>${wantsStop(c) ? '<span class="pill bad">Wants to stop</span> ' : ''}${hasClaim(c) ? '<span class="pill bad">Check plan details</span> ' : wantsJoin(c) ? '<span class="pill bad">Wants to join</span> ' : ''}<span class="pill${has ? ' p' : ''}">${has ? 'Monthly' : 'Pay per meal'}</span></span></span>
+    return `<div class="card"><button class="pbtn" data-act="person" data-id="${esc(c.id)}"><span class="row"><b>${esc(label(c))}</b><span>${wantsStop(c) ? '<span class="pill bad">Wants to stop</span> ' : ''}${hasClaim(c) ? '<span class="pill bad">Check plan details</span> ' : wantsJoin(c) ? '<span class="pill bad">Wants to join</span> ' : c.claim && c.claim.status === 'approved' && c.plan_active ? '<span class="pill">Added own plan</span> ' : ''}<span class="pill${has ? ' p' : ''}">${has ? 'Monthly' : 'Pay per meal'}</span></span></span>
     <small class="mute">${fmtPh(c.phone)} · See details →</small>
     ${has ? `<span class="meter"><i style="width:${Math.min(100, c.plan_paid ? c.used / c.plan_paid * 100 : 0)}%"></i></span>
       <span class="row"><small class="mute">${rs(Math.max(bal(c), 0))} left of ${rs(c.plan_paid)}</small><span class="pill${flag ? ' bad' : ''}">${c.days_left > 0 ? `Renews ${fd(c.renew_on)}` : 'Plan ended'}</span></span>` : ''}
@@ -223,22 +223,26 @@ function personView() {
     : `<small class="mute">Pay per meal</small><div class="big">${rs(c.due)}</div><small class="mute">to collect</small>`}
     <div class="acts">${actions(c, true)}</div></div>`;
   const k = c.claim;
-  const claimCard = k ? `<div class="card wwait"><b>Plan details to check</b>
+  const itemsTxt = x => Array.isArray(x.items) ? x.items.map(i => `${esc(i.name)}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(', ') : esc(x.item || '');
+  const note = k && k.status === 'approved' ? `<div class="card"><b>Plan details they added</b>
+    <p class="mute" style="margin:4px 0 8px;font-size:14px">${(w => /^(Today|Yesterday)$/.test(w) ? w : 'On ' + w)(fdw(localDay(k.decided_at || k.created_at)))}, ${esc(c.name || 'they')} entered: plan started <b>${fd(k.plan_start)}</b>, paid <b>${rs(k.paid)}</b>, ${(k.meals || []).length} meal${(k.meals || []).length === 1 ? '' : 's'} worth <b>${rs(k.total)}</b> before using the app. These meals are in their list below.</p>
+    <details><summary class="link" style="cursor:pointer">See what they entered</summary><ul class="log">${(k.meals || []).slice().reverse().map(x => `<li><span><b class="ml">${ML(x.meal)}</b>${fdw(x.day)} · ${itemsTxt(x)}</span><span class="r">${rs(x.amount)}</span></li>`).join('')}</ul></details></div>` : '';
+  const claimCard = hasClaim(c) ? `<div class="card wwait"><b>Plan details to check</b>
     <p class="mute" style="margin:4px 0 8px;font-size:14px">${esc(c.name || 'They')} say${c.name ? 's' : ''} the plan started <b>${fd(k.plan_start)}</b>, paid <b>${rs(k.paid)}</b>, and had these meals before using the app:</p>
-    ${(k.meals || []).length ? `<ul class="log">${k.meals.slice().reverse().map(x => `<li><span><b class="ml">${ML(x.meal)}</b>${fdw(x.day)} · ${esc(x.item)}</span><span class="r">${rs(x.amount)}</span></li>`).join('')}</ul>` : '<p class="mute">No meals yet.</p>'}
+    ${(k.meals || []).length ? `<ul class="log">${k.meals.slice().reverse().map(x => `<li><span><b class="ml">${ML(x.meal)}</b>${fdw(x.day)} · ${itemsTxt(x)}</span><span class="r">${rs(x.amount)}</span></li>`).join('')}</ul>` : '<p class="mute">No meals yet.</p>'}
     ${(() => { let left = k.paid, plan = 0; (k.meals || []).forEach(x => { const v = Math.min(x.amount, cap(), Math.max(left, 0)); left -= v; plan += v; });
       return `<p style="margin:10px 0 0;font-size:14px"><b>${rs(plan)} from plan</b> · ${rs(k.total - plan)} extra (marked as already paid) · <b>${rs(Math.max(left, 0))} left</b> after approving</p>`; })()}
     <div class="acts"><button class="btn${S.sure === 'ok' + k.id ? ' tur' : ' pri'}" data-act="claimok" data-id="${k.id}">${S.sure === 'ok' + k.id ? 'Tap again to approve' : 'Approve'}</button>
       <button class="btn" data-act="claimno" data-id="${k.id}">Not correct</button><a class="btn" href="tel:+91${esc(c.phone)}">Call</a></div></div>`
     : wantsJoin(c) ? `<div class="card wwait"><b>Wants to join the monthly plan</b><p class="mute" style="margin:4px 0 0;font-size:14px">Asked on ${fd(String(c.join_requested_at).slice(0, 10))}. Once they pay ${rs(plan())}, tap Start plan.</p>
       <div class="acts"><button class="btn pri" data-act="renew" data-id="${esc(c.id)}">Got ${rs(plan())} · Start plan</button></div></div>` : '';
-  if (!S.pd) return head + claimCard + planCard + '<p class="empty">Loading their meals…</p>';
+  if (!S.pd) return head + claimCard + planCard + note + '<p class="empty">Loading their meals…</p>';
   const os = S.pd.orders, inPlan = has ? os.filter(o => o.day >= c.plan_start) : os.filter(o => o.day >= monthAgo());
   const spent = inPlan.reduce((s, o) => s + o.total, 0), fav = {};
   os.forEach(o => o.items.forEach(i => { fav[i.name] = (fav[i.name] || 0) + i.qty; }));
   const top = Object.entries(fav).sort((x, y) => y[1] - x[1])[0];
   const days = [...new Set(os.map(o => o.day))];
-  return head + claimCard + planCard + `<div class="stats" style="margin:0 0 6px"><div><small>${has ? 'Meals this plan' : 'Meals, 30 days'}</small><b>${inPlan.length}</b></div><div><small>Avg meal</small><b>${rs(inPlan.length ? spent / inPlan.length : 0)}</b></div><div><small>Favourite</small><b style="font-size:14px;white-space:normal">${top ? esc(top[0]) : '–'}</b></div></div>
+  return head + claimCard + planCard + note + `<div class="stats" style="margin:0 0 6px"><div><small>${has ? 'Meals this plan' : 'Meals, 30 days'}</small><b>${inPlan.length}</b></div><div><small>Avg meal</small><b>${rs(inPlan.length ? spent / inPlan.length : 0)}</b></div><div><small>Favourite</small><b style="font-size:14px;white-space:normal">${top ? esc(top[0]) : '–'}</b></div></div>
   <h2 style="margin-top:18px">Meals</h2>
   ${days.length ? days.map(d => `<p class="day">${fdw(d)}</p><ul class="log">${os.filter(o => o.day === d).map(o => `<li><span><b class="ml">${ML(o.meal)}</b>${itTxt(o.items)} <small class="mute">· ${o.mode === 'dine' ? 'dine-in' : 'parcel'}</small></span><span class="r">${rs(o.total)}${o.extra ? `<br><small style="color:${o.extra_paid ? 'var(--ok)' : 'var(--bad)'}">+${rs(o.extra)} ${o.extra_paid ? 'paid' : 'due'}</small>` : ''}</span></li>`).join('')}</ul>`).join('') : '<p class="empty">No meals yet.</p>'}
   ${S.pd.pays.length ? `<h2 style="margin-top:22px">Payments</h2><ul class="log">${S.pd.pays.map(p => `<li><span>${fdw(localDay(p.created_at))} · ${p.kind === 'plan' ? 'Monthly plan' : p.kind === 'refund' ? 'Refund' : 'Extra'}</span><span class="r" style="color:${p.amount < 0 ? 'var(--bad)' : 'var(--ok)'}">${p.amount < 0 ? '−' : '+'}${rs(Math.abs(p.amount))}</span></li>`).join('')}</ul>` : ''}`;

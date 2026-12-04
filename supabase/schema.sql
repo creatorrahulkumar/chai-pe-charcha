@@ -100,7 +100,7 @@ create table if not exists cpc_plan_claims (
   customer_id uuid not null references cpc_customers(id) on delete cascade,
   plan_start  date not null,
   paid        int  not null,
-  meals       jsonb not null,                   -- [{day, meal, item, amount}]
+  meals       jsonb not null,                   -- [{day, meal, items:[{name, qty, price}], amount}]
   total       int  not null,
   status      text not null default 'pending' check (status in ('pending','approved','rejected')),
   created_at  timestamptz not null default now(),
@@ -411,40 +411,79 @@ begin
   return jsonb_build_object('ok', found);
 end $$;
 
--- Existing subscriber tells Sardaarji when their plan started, what they paid and what they ate since.
--- Stored as a claim for him to check; nothing in their wallet changes until he approves it.
+-- Applies a claim: starts the plan from the claimed date with the claimed payment, and records each
+-- claimed meal under the ₹100-per-meal rule. Extras on those meals are marked as already paid.
+create or replace function cpc__apply_claim(p_claim bigint)
+returns void language plpgsql security definer set search_path = public as $$
+declare k cpc_plan_claims; s cpc_settings; m jsonb; v_left int; v_cov int; v_amt int;
+begin
+  select * into k from cpc_plan_claims where id = p_claim;
+  select * into s from cpc_settings where id = 1;
+  update cpc_customers
+     set plan_active = true, plan_start = k.plan_start, plan_paid = k.paid,
+         plan_started_at = (k.plan_start + time '00:00') at time zone 'Asia/Kolkata',
+         join_requested_at = null, stop_requested_at = null
+   where id = k.customer_id;
+  v_left := k.paid;
+  for m in select * from jsonb_array_elements(k.meals) loop
+    v_amt := (m->>'amount')::int;
+    v_cov := least(v_amt, s.meal_cap, greatest(v_left, 0));
+    v_left := v_left - v_cov;
+    insert into cpc_orders (customer_id, day, meal, mode, items, total, covered, extra, extra_paid, status, created_at)
+    values (k.customer_id, (m->>'day')::date, m->>'meal', 'dine', m->'items', v_amt, v_cov, v_amt - v_cov, true, 3,
+            ((m->>'day')::date + case when m->>'meal' = 'lunch' then time '13:00' else time '20:30' end) at time zone 'Asia/Kolkata');
+  end loop;
+  insert into cpc_payments (customer_id, kind, amount) values (k.customer_id, 'plan', k.paid);
+  update cpc_plan_claims set status = 'approved', decided_at = now() where id = k.id;
+end $$;
+
+-- Existing subscriber enters when their plan started, what they paid and what they ate since.
+-- Applied straight away (Sardaarji sees a note of it on their customer page).
+-- Only allowed once, while they are not on a plan, so a balance can't be rewritten later.
 create or replace function cpc_submit_claim(p_phone text, p_pin text, p_start date, p_paid int, p_meals jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare v jsonb; v_id uuid; v_meals jsonb; v_total int;
+declare v jsonb; v_id uuid; v_meals jsonb; v_total int; v_claim bigint;
 begin
   v := cpc__check_pin(p_phone, p_pin);
   if v ? 'error' then return v; end if;
   v_id := (v->>'id')::uuid;
+  if exists (select 1 from cpc_customers where id = v_id and plan_active) then
+    return jsonb_build_object('error', 'Your plan is already set up. Ask Sardaarji if something needs changing.', 'code', 'form');
+  end if;
   if p_start is null or p_start > cpc__today() or p_start < cpc__today() - 31 then
     return jsonb_build_object('error', 'Pick the date your current plan started (within the last month)', 'code', 'form');
   end if;
-  if p_paid is null or p_paid < 0 or p_paid > 20000 then
+  if p_paid is null or p_paid <= 0 or p_paid > 20000 then
     return jsonb_build_object('error', 'Enter the amount you paid', 'code', 'form');
   end if;
   if p_meals is null or jsonb_typeof(p_meals) <> 'array' or jsonb_array_length(p_meals) > 70 then
     return jsonb_build_object('error', 'Something was wrong with the meals list', 'code', 'form');
   end if;
-  -- keep one entry per day + meal, only real meals between plan start and today's lunch
-  select coalesce(jsonb_agg(x order by x->>'day', x->>'meal'), '[]'::jsonb), coalesce(sum((x->>'amount')::int), 0)
-    into v_meals, v_total
-  from (
-    select distinct on (e->>'day', e->>'meal')
-           jsonb_build_object('day', (e->>'day')::date, 'meal', e->>'meal',
-                              'item', left(coalesce(e->>'item', ''), 60), 'amount', least(greatest((e->>'amount')::int, 0), 2000)) x
+  -- clean each meal's items, total them on the server, keep one entry per day + meal (the last one)
+  with meals as (
+    select distinct on (e->>'day', e->>'meal') (e->>'day')::date d, e->>'meal' ml,
+           (select coalesce(jsonb_agg(jsonb_build_object('name', left(trim(i->>'name'), 40),
+                                                         'qty', least(greatest((i->>'qty')::int, 1), 20),
+                                                         'price', least(greatest((i->>'price')::int, 0), 1000))), '[]'::jsonb)
+              from jsonb_array_elements(case when jsonb_typeof(e->'items') = 'array' then e->'items' else '[]'::jsonb end) with ordinality q(i, qn)
+             where qn <= 12 and trim(coalesce(i->>'name', '')) <> '' and (i->>'price')::int > 0) its
       from jsonb_array_elements(p_meals) with ordinality as t(e, n)
      where (e->>'meal') in ('lunch', 'dinner')
        and (e->>'day')::date >= p_start
        and ((e->>'day')::date < cpc__today() or ((e->>'day')::date = cpc__today() and e->>'meal' = 'lunch'))
-       and (e->>'amount')::int > 0
-     order by e->>'day', e->>'meal', n desc            -- if a meal is listed twice, the last one wins
-  ) z;
+     order by e->>'day', e->>'meal', n desc
+  ), priced as (
+    select d, ml, its, (select coalesce(sum((x->>'qty')::int * (x->>'price')::int), 0) from jsonb_array_elements(its) x)::int amt
+      from meals
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('day', d, 'meal', ml, 'items', its, 'amount', amt) order by d, ml), '[]'::jsonb),
+         coalesce(sum(amt), 0)
+    into v_meals, v_total
+    from priced where amt > 0;
   delete from cpc_plan_claims where customer_id = v_id and status in ('pending', 'rejected');
-  insert into cpc_plan_claims (customer_id, plan_start, paid, meals, total) values (v_id, p_start, p_paid, v_meals, v_total);
+  insert into cpc_plan_claims (customer_id, plan_start, paid, meals, total) values (v_id, p_start, p_paid, v_meals, v_total)
+  returning id into v_claim;
+  perform cpc__apply_claim(v_claim);
   return jsonb_build_object('ok', true, 'total', v_total, 'meals', jsonb_array_length(v_meals));
 end $$;
 
@@ -489,34 +528,16 @@ end $$;
 -- meals are marked as already paid, since they were settled before the app.
 create or replace function cpc_admin_decide_claim(p_claim bigint, p_approve boolean)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare k cpc_plan_claims; s cpc_settings; m jsonb; v_left int; v_cov int; v_amt int;
+declare k cpc_plan_claims;
 begin
   if not cpc_is_admin() then raise exception 'Not allowed'; end if;
   select * into k from cpc_plan_claims where id = p_claim and status = 'pending' for update;
   if not found then return jsonb_build_object('error', 'This was already handled'); end if;
   if not p_approve then
     update cpc_plan_claims set status = 'rejected', decided_at = now() where id = k.id;
-    return jsonb_build_object('ok', true);
+  else
+    perform cpc__apply_claim(k.id);
   end if;
-  select * into s from cpc_settings where id = 1;
-  update cpc_customers
-     set plan_active = true, plan_start = k.plan_start, plan_paid = k.paid,
-         plan_started_at = (k.plan_start + time '00:00') at time zone 'Asia/Kolkata',
-         join_requested_at = null, stop_requested_at = null
-   where id = k.customer_id;
-  v_left := k.paid;
-  for m in select * from jsonb_array_elements(k.meals) loop
-    v_amt := (m->>'amount')::int;
-    v_cov := least(v_amt, s.meal_cap, greatest(v_left, 0));
-    v_left := v_left - v_cov;
-    insert into cpc_orders (customer_id, day, meal, mode, items, total, covered, extra, extra_paid, status, created_at)
-    values (k.customer_id, (m->>'day')::date, m->>'meal', 'dine',
-            jsonb_build_array(jsonb_build_object('name', coalesce(nullif(m->>'item', ''), 'Meal'), 'qty', 1, 'price', v_amt)),
-            v_amt, v_cov, v_amt - v_cov, true, 3,
-            ((m->>'day')::date + case when m->>'meal' = 'lunch' then time '13:00' else time '20:30' end) at time zone 'Asia/Kolkata');
-  end loop;
-  insert into cpc_payments (customer_id, kind, amount) values (k.customer_id, 'plan', k.paid);
-  update cpc_plan_claims set status = 'approved', decided_at = now() where id = k.id;
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -541,7 +562,7 @@ begin
   from (
     select c.id, c.name, c.phone, c.wing, c.flat, c.plan_active, c.plan_start, c.plan_started_at, c.plan_paid, c.stop_requested_at,
       (c.pin_hash is not null) as has_pin, (c.pin_locked_until > now()) as pin_locked, c.join_requested_at,
-      (select to_jsonb(k) - 'customer_id' from cpc_plan_claims k where k.customer_id = c.id and k.status = 'pending' order by k.created_at desc limit 1) as claim,
+      (select to_jsonb(k) - 'customer_id' from cpc_plan_claims k where k.customer_id = c.id order by k.created_at desc limit 1) as claim,
       cpc__allowance(c.id, 'lunch') as allow_lunch, cpc__allowance(c.id, 'dinner') as allow_dinner,
       coalesce((select sum(o.covered) from cpc_orders o
                  where o.customer_id = c.id and o.status <> 9 and c.plan_start is not null and o.day >= c.plan_start), 0)::int as used,
@@ -558,6 +579,7 @@ end $$;
 revoke all on function cpc__upsert_customer(text, text, text, text) from public, anon, authenticated;
 revoke all on function cpc__create_order(uuid, text, text, jsonb, int) from public, anon, authenticated;
 revoke all on function cpc__allowance(uuid, text) from public, anon, authenticated;
+revoke all on function cpc__apply_claim(bigint) from public, anon, authenticated;
 revoke all on function cpc__check_pin(text, text) from public, anon, authenticated;
 grant execute on function cpc_login(text, text, text, text, text) to anon, authenticated;
 grant execute on function cpc_request_stop(text, text, boolean) to anon, authenticated;

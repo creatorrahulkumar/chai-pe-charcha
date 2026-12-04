@@ -201,7 +201,7 @@ function joinBox(m) {
 }
 function planView() {
   return `<h2>Are you on the monthly plan?</h2><p class="mute" style="margin-top:0">Sardaarji's plan is ${rs(S.set?.plan_price ?? 3300)} a month and covers up to ${rs(cap())} a meal.</p>
-  <button class="choice" data-act="onb" data-v="yes"><b>Yes, I've already paid this month</b><small>Tell Sardaarji what you've had so far. He checks it, then your wallet starts.</small></button>
+  <button class="choice" data-act="onb" data-v="yes"><b>Yes, I've already paid this month</b><small>Add what you've had since your plan started. Your wallet starts right away.</small></button>
   <button class="choice" data-act="onb" data-v="join"><b>I want to join the plan</b><small>Sardaarji starts it once you pay him.</small></button>
   <button class="choice" data-act="onb" data-v="no"><b>No, I'll pay per meal</b><small>You can join anytime from your Wallet.</small></button>`;
 }
@@ -224,16 +224,13 @@ function claimSlots() {
 const dishes = meal => S.menu.filter(m => m.meal === 'both' || m.meal === meal);
 function slotVal(day, meal) {
   const key = day + '|' + meal;
-  if (!S.cl.meals[key]) { const th = dishes(meal).find(m => m.name === 'Veg Thali'); S.cl.meals[key] = { v: th ? th.id : 'skip', amt: '' }; }
+  if (!S.cl.meals[key]) { const th = dishes(meal).find(m => m.name === 'Veg Thali'); S.cl.meals[key] = { items: th ? [{ name: th.name, qty: 1, price: th.price }] : [] }; }
   return S.cl.meals[key];
 }
+const cleanItems = items => items.map(i => ({ name: String(i.name || '').trim(), qty: Math.max(1, Math.round(+i.qty || 1)), price: Math.max(0, Math.round(+i.price || 0)) })).filter(i => i.name && i.price > 0);
+const mealAmt = items => cleanItems(items).reduce((s, i) => s + i.qty * i.price, 0);
 function claimList() {
-  return claimSlots().map(([day, meal]) => {
-    const key = day + '|' + meal, sv = slotVal(day, meal);
-    if (sv.v === 'skip') return { day, meal, item: '', amount: 0 };
-    if (sv.v === 'other') return { day, meal, item: 'Other', amount: Math.max(0, Math.round(+sv.amt || 0)) };
-    const m = item(sv.v); return { day, meal, item: m?.name || '', amount: m?.price || 0 };
-  });
+  return claimSlots().map(([day, meal]) => { const its = cleanItems(slotVal(day, meal).items); return { day, meal, items: its, amount: its.reduce((s, i) => s + i.qty * i.price, 0) }; });
 }
 function claimSum() {
   const list = claimList().filter(x => x.amount > 0);
@@ -241,29 +238,35 @@ function claimSum() {
   list.slice().reverse().forEach(x => { const c = Math.min(x.amount, cap(), Math.max(left, 0)); left -= c; plan += c; });
   const total = list.reduce((s, x) => s + x.amount, 0);
   return `<div><b>${list.length} meal${list.length === 1 ? '' : 's'} · ${rs(total)}</b><small>${rs(plan)} from plan${total - plan ? ` · ${rs(total - plan)} extra (already paid)` : ''} · ${rs(Math.max(left, 0))} left</small></div>
-    <button class="btn tur" data-act="sendclaim"${S.busy ? ' disabled' : ''}>${S.busy ? 'Sending…' : 'Send'}</button>`;
+    <button class="btn tur" data-act="sendclaim"${S.busy ? ' disabled' : ''}>${S.busy ? 'Saving…' : 'Save'}</button>`;
+}
+const slotId = key => 'ma_' + key.replace(/[^a-z0-9]/gi, '_');
+function mealBlock(day, meal) {
+  const key = day + '|' + meal, sv = slotVal(day, meal), amt = mealAmt(sv.items);
+  return `<div class="cmeal"><div class="row"><b class="ml">${meal === 'lunch' ? 'Lunch' : 'Dinner'}</b><small class="mute" id="${slotId(key)}">${amt ? rs(amt) : 'Skipped'}</small></div>
+    ${sv.items.map((it, i) => `<div class="cline">
+      <input type="text" list="dishlist" data-cf="${key}|${i}|name" value="${esc(it.name)}" placeholder="Dish" aria-label="Dish" autocomplete="off">
+      <input type="number" inputmode="numeric" data-cf="${key}|${i}|qty" value="${esc(it.qty)}" min="1" aria-label="Quantity">
+      <input type="number" inputmode="numeric" data-cf="${key}|${i}|price" value="${esc(it.price || '')}" placeholder="₹" aria-label="Price each">
+      <button type="button" class="x" data-act="cldel" data-k="${key}" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}
+    <button type="button" class="link" data-act="cladd" data-k="${key}">+ Add item</button></div>`;
 }
 function claimView() {
   if (!S.cl) S.cl = newClaim();
   const slots = claimSlots(), min = new Date(); min.setDate(min.getDate() - 31);
+  const names = [...new Set(S.menu.map(m => m.name))];
   let last = '';
   return `<button class="link" data-act="claimback" style="padding:0">← Back</button>
   <h2 style="margin-top:6px">Your plan so far</h2>
-  <p class="mute" style="margin-top:0;font-size:14px">Fill this in as best you remember. <b>Sardaarji checks it</b> before anything shows in your wallet.</p>
+  <p class="mute" style="margin-top:0;font-size:14px">Fill this in as best you remember. Your wallet starts as soon as you save, and Sardaarji can see what you added.</p>
   <div class="card"><div class="grid2">
     <label class="field">Plan started on<input type="date" id="clstart" value="${esc(S.cl.start)}" min="${dk(min)}" max="${today()}"></label>
     <label class="field">Amount paid (₹)<input type="number" id="clpaid" inputmode="numeric" value="${esc(S.cl.paid)}"></label></div></div>
   <h2 style="margin-top:18px">What did you have?</h2>
-  <p class="mute" style="margin-top:-6px;font-size:14px">Pick the main dish for each meal, or Skipped.</p>
-  ${slots.length ? slots.map(([day, meal]) => {
-    const key = day + '|' + meal, sv = slotVal(day, meal), head = day !== last ? `<p class="day">${fdw(day)}</p>` : '';
-    last = day;
-    return `${head}<div class="crow"><b class="ml">${meal === 'lunch' ? 'Lunch' : 'Dinner'}</b>
-      <select data-ck="${key}" aria-label="${meal} on ${day}"><option value="skip"${sv.v === 'skip' ? ' selected' : ''}>Skipped</option>
-      ${dishes(meal).map(m => `<option value="${esc(m.id)}"${sv.v === m.id ? ' selected' : ''}>${esc(m.name)} · ₹${m.price}</option>`).join('')}
-      <option value="other"${sv.v === 'other' ? ' selected' : ''}>Something else…</option></select>
-      ${sv.v === 'other' ? `<input type="number" inputmode="numeric" data-ca="${key}" value="${esc(sv.amt)}" placeholder="₹" aria-label="Amount">` : ''}</div>`;
-  }).join('') : '<p class="empty">No meals yet since that date.</p>'}
+  <p class="mute" style="margin-top:-6px;font-size:14px">Type each dish with how many and the price each. Pick from the suggestions or type your own. Remove everything for a skipped meal.</p>
+  <div class="chead"><span>Dish</span><span>Qty</span><span>₹ each</span><span></span></div>
+  <datalist id="dishlist">${names.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+  ${slots.length ? slots.map(([day, meal]) => { const head = day !== last ? `<p class="day">${fdw(day)}</p>` : ''; last = day; return head + mealBlock(day, meal); }).join('') : '<p class="empty">No meals yet since that date.</p>'}
   ${S.formErr ? `<p class="err">${esc(S.formErr)}</p>` : ''}
   <div class="cartbar" id="clsum">${claimSum()}</div>`;
 }
@@ -330,6 +333,8 @@ document.addEventListener('click', async e => {
     if (error) { toast(errMsg(error)); return; }
     await loadMy(); toast(a === 'joinyes' ? `Request sent. Pay ${rs(S.set?.plan_price ?? 3300)} to Sardaarji to start.` : 'Request cancelled');
   }
+  else if (a === 'cladd') { const [d, ml] = b.dataset.k.split('|'); slotVal(d, ml).items.push({ name: '', qty: 1, price: '' }); render(); const ins = document.querySelectorAll(`[data-cf^="${b.dataset.k}|"][data-cf$="|name"]`); ins[ins.length - 1]?.focus(); return; }
+  else if (a === 'cldel') { const [d, ml] = b.dataset.k.split('|'); slotVal(d, ml).items.splice(+b.dataset.i, 1); }
   else if (a === 'sendclaim') {
     if (S.busy) return;
     const meals = claimList().filter(x => x.amount > 0);
@@ -338,7 +343,7 @@ document.addEventListener('click', async e => {
     const { data, error } = await call('cpc_submit_claim', { p_start: S.cl.start, p_paid: Math.round(+S.cl.paid), p_meals: meals });
     S.busy = false;
     if (error) { S.formErr = error.message || errMsg(error); render(); return; }
-    await loadMy(); toast('Sent to Sardaarji for checking');
+    await loadMy(); toast('Your plan is set up ✓');
     if (S.pending) return onwards();
     S.cl = null; S.view = 'wallet'; window.scrollTo(0, 0);
   }
@@ -360,12 +365,21 @@ document.addEventListener('click', async e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'clstart' && t.value) { S.cl.start = t.value > today() ? today() : t.value; render(); }
-  else if (t.dataset.ck) { slotVal(...t.dataset.ck.split('|')).v = t.value; render(); }
 });
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'clpaid') { S.cl.paid = t.value; document.getElementById('clsum').innerHTML = claimSum(); }
-  else if (t.dataset.ca) { S.cl.meals[t.dataset.ca].amt = t.value; document.getElementById('clsum').innerHTML = claimSum(); }
+  else if (t.dataset.cf) {
+    const [d, ml, i, f] = t.dataset.cf.split('|'), sv = slotVal(d, ml), it = sv.items[+i];
+    it[f] = t.value;
+    if (f === 'name') {  // a menu dish: fill in its price
+      const m = S.menu.find(x => x.name.toLowerCase() === t.value.trim().toLowerCase());
+      if (m && !+it.price) { it.price = m.price; const pr = document.querySelector(`[data-cf="${d}|${ml}|${i}|price"]`); if (pr) pr.value = m.price; }
+    }
+    const amt = mealAmt(sv.items), el = document.getElementById(slotId(d + '|' + ml));
+    if (el) el.textContent = amt ? rs(amt) : 'Skipped';
+    document.getElementById('clsum').innerHTML = claimSum();
+  }
 });
 document.addEventListener('submit', async e => {
   if (e.target.id !== 'mef' || S.busy) return;
