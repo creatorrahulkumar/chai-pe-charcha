@@ -121,3 +121,10 @@ nav em{font-style:normal;background:var(--tur);color:#2a1800;border-radius:99px;
 .pbtn .row{margin-bottom:2px}
 .pbtn .meter{display:block}
 .pin{letter-spacing:.5em;font-size:20px!important}
+.choice{display:block;width:100%;text-align:left;background:var(--app);border:1.5px solid var(--line);border-radius:16px;padding:16px;margin:0 0 12px;min-height:64px}
+.choice b{display:block;font-size:17px;color:var(--ink)}.choice small{display:block;color:var(--mute);margin-top:2px}
+.choice:hover,.choice:focus-visible{border-color:var(--mar)}
+.crow{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.crow select{flex:1;min-width:0}.crow input{width:90px;flex:none}
+.wwait{border-color:var(--tur);background:var(--turS)}
+.cartbar .btn{white-space:nowrap;flex:none}

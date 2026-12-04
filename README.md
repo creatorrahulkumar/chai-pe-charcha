@@ -23,6 +23,11 @@ Plain HTML, CSS and JS (no build step) on Netlify, with Supabase as the database
 - **5 wrong PINs lock that number for 15 minutes.** PINs are stored only as hashes, so nobody, not even Sardaarji, can read them.
 - **Forgot PIN?** Sardaarji opens the customer and taps **Reset PIN** (tap twice). The person picks a new PIN the next time they open the app.
 
+## Joining the plan / already on the plan
+- Right after a PG mate sets their PIN, the app asks: **already paid this month**, **want to join**, or **pay per meal**. The same options are in the Wallet later.
+- **Already paid:** they enter the plan start date, the amount paid, and the main dish for each lunch and dinner since then. This goes to Sardaarji as **Check plan details**. **Nothing changes in their wallet until he taps Approve.** Approving starts the plan from that date and records those meals with the ₹100-per-meal rule. Extras on those meals are marked as already paid. **Not correct** sends it back, so they can fix it and send it again.
+- **Want to join:** shows on the counter as **Wants to join**. Once they pay, he taps **Start plan**.
+
 ## Leaving the plan
 - A PG mate taps **Stop my monthly plan** at the bottom of their Wallet. Their plan keeps working until Sardaarji settles it.
 - Sardaarji sees **Wants to stop** at the top of Customers. He opens the person and taps **End plan · refund ₹X**, then taps again to confirm. The refund is recorded in their payments.

@@ -1,6 +1,6 @@
 // PG mate app: menu, order tracking, wallet.
 {
-const { sb, dk, fdw, syncClock, today, esc, rs, fd, tm, ft, win, monthName, toast, KUL, itTxt, mealNow, fmtPh, cleanPh, validPh, errMsg, missing } = CPC;
+const { sb, dk, fdw, syncClock, pastClose, today, esc, rs, fd, tm, ft, win, monthName, toast, KUL, itTxt, mealNow, fmtPh, cleanPh, validPh, errMsg, missing } = CPC;
 const main = document.getElementById('main'), nav = document.getElementById('nav');
 
 if (!sb) { main.innerHTML = missing; } else {
@@ -9,7 +9,7 @@ const LS = 'cpc-me', ST = ['Received', 'Cooking', 'Ready', 'Served'];
 let me = null;
 try { me = JSON.parse(localStorage.getItem('cpc-me')); } catch (e) {}
 const S = { view: 'menu', back: 'menu', meal: mealNow(), mode: 'parcel', cart: {}, menu: [], set: null, my: null,
-            loading: true, err: '', busy: false, pending: false, formErr: '', open: {}, picked: false, askStop: false, sure: null };
+            loading: true, err: '', busy: false, pending: false, formErr: '', open: {}, picked: false, askStop: false, sure: null, cl: null };
 
 const Meal = () => S.meal === 'lunch' ? 'Lunch' : 'Dinner';
 const other = () => S.meal === 'lunch' ? 'dinner' : 'lunch';
@@ -141,13 +141,14 @@ function walletView() {
     : S.askStop
       ? `<div class="card wstop"><b>Stop your monthly plan?</b><p class="mute" style="margin:4px 0 0;font-size:14px">Sardaarji will see your request and refund the unused ${rs(Math.max(m.balance, 0))} at the counter.</p><div class="acts"><button class="btn pri" data-act="stopyes">Yes, stop my plan</button><button class="btn" data-act="stopno">No, keep it</button></div></div>`
       : '';
+  const planBox = live ? '' : joinBox(m);
   const top = hasPlan
     ? `<small class="mute">Monthly plan · ${dl > 0 ? 'left this month' : 'plan ended'}</small><div class="big">${rs(Math.max(m.balance, 0))}</div>
       <div class="meter"><i style="width:${Math.min(100, c.plan_paid ? m.used / c.plan_paid * 100 : 0)}%"></i></div><small class="mute">${rs(m.used)} used of ${rs(c.plan_paid)} paid</small>
       <div class="stats"><div><small>Used</small><b>${rs(m.used)}</b></div><div><small>Extra due</small><b style="color:${m.due ? 'var(--bad)' : 'inherit'}">${rs(m.due)}</b></div><div><small>${dl > 0 ? 'Renews in' : 'Ended on'}</small><b>${dl > 0 ? dl + ' day' + (dl > 1 ? 's' : '') : fd(c.renew_on)}</b></div></div>
       ${dl <= 3 ? `<p class="err">${dl > 0 ? `Renews on ${fd(c.renew_on)}.` : 'Your plan has ended.'} Pay ${rs(S.set?.plan_price ?? 3300)} to Sardaarji to continue.</p>` : ''}`
-    : `<small class="mute">Pay per meal · to pay</small><div class="big" style="color:${m.due ? 'var(--bad)' : 'inherit'}">${rs(m.due)}</div><small class="mute">Want the monthly plan at ${rs(S.set?.plan_price ?? 3300)}? Ask Sardaarji.</small>`;
-  return `<h2>My wallet</h2>${whoRow()}<div class="card">${top}</div>
+    : `<small class="mute">Pay per meal · to pay</small><div class="big" style="color:${m.due ? 'var(--bad)' : 'inherit'}">${rs(m.due)}</div>`;
+  return `<h2>My wallet</h2>${whoRow()}${planBox}<div class="card">${top}</div>
   ${live ? `<p class="mute" style="font-size:14px">Your plan covers up to ${rs(cap())} a meal. Anything above that is extra due, paid at the counter.</p>` : ''}
   ${stopBox}
   <h2 style="margin-top:18px">${hasPlan ? 'This plan month' : 'Last 30 days'}</h2>
@@ -184,11 +185,94 @@ function meView() {
   </form>`;
 }
 
+// ---------- Joining the plan / telling Sardaarji about a plan you already paid for ----------
+function joinBox(m) {
+  const c = m.customer, k = m.claim, price = rs(S.set?.plan_price ?? 3300);
+  if (k && k.status === 'pending') return `<div class="card wwait"><b>Waiting for Sardaarji to confirm your plan</b>
+    <p class="mute" style="margin:4px 0 0;font-size:14px">You said: started ${fd(k.plan_start)} · paid ${rs(k.paid)} · ${k.meals} meal${k.meals === 1 ? '' : 's'} worth ${rs(k.total)} so far. Your wallet updates once he approves it.</p>
+    <div class="acts"><button class="btn" data-act="claim">Change details</button></div></div>`;
+  if (c.join_requested_at) return `<div class="card wwait"><b>You asked to join the monthly plan</b>
+    <p class="mute" style="margin:4px 0 0;font-size:14px">Pay ${price} to Sardaarji and he'll start your plan from the counter.</p>
+    <div class="acts"><button class="btn" data-act="joinno">Cancel request</button></div></div>`;
+  return `<div class="card"><b>Monthly plan</b>
+    ${k && k.status === 'rejected' ? `<p class="err" style="margin-top:6px">Sardaarji couldn't confirm the plan details you sent. Please check with him and send them again.</p>` : ''}
+    <p class="mute" style="margin:4px 0 0;font-size:14px">${price} a month, covers up to ${rs(cap())} a meal.</p>
+    <div class="acts"><button class="btn pri" data-act="claim">I'm already on the plan</button><button class="btn" data-act="joinyes">I want to join</button></div></div>`;
+}
+function planView() {
+  return `<h2>Are you on the monthly plan?</h2><p class="mute" style="margin-top:0">Sardaarji's plan is ${rs(S.set?.plan_price ?? 3300)} a month and covers up to ${rs(cap())} a meal.</p>
+  <button class="choice" data-act="onb" data-v="yes"><b>Yes, I've already paid this month</b><small>Tell Sardaarji what you've had so far. He checks it, then your wallet starts.</small></button>
+  <button class="choice" data-act="onb" data-v="join"><b>I want to join the plan</b><small>Sardaarji starts it once you pay him.</small></button>
+  <button class="choice" data-act="onb" data-v="no"><b>No, I'll pay per meal</b><small>You can join anytime from your Wallet.</small></button>`;
+}
+function onwards() { S.cl = null; if (S.pending) return place(); S.view = 'menu'; window.scrollTo(0, 0); render(); }
+const pd = k => { const [Y, M, D] = k.split('-').map(Number); return new Date(Y, M - 1, D); };
+function newClaim() {
+  const d = new Date(); d.setDate(1);
+  return { start: dk(d), paid: S.set?.plan_price ?? 3300, meals: {} };
+}
+// lunch & dinner slots from plan start up to today's lunch (if it's over). Newest first.
+function claimSlots() {
+  const out = [], t = today();
+  for (let d = pd(S.cl.start); dk(d) <= t; d.setDate(d.getDate() + 1)) {
+    const k = dk(d);
+    if (k < t) out.push([k, 'lunch'], [k, 'dinner']);
+    else if (pastClose(S.set, 'lunch')) out.push([k, 'lunch']);
+  }
+  return out.reverse();
+}
+const dishes = meal => S.menu.filter(m => m.meal === 'both' || m.meal === meal);
+function slotVal(day, meal) {
+  const key = day + '|' + meal;
+  if (!S.cl.meals[key]) { const th = dishes(meal).find(m => m.name === 'Veg Thali'); S.cl.meals[key] = { v: th ? th.id : 'skip', amt: '' }; }
+  return S.cl.meals[key];
+}
+function claimList() {
+  return claimSlots().map(([day, meal]) => {
+    const key = day + '|' + meal, sv = slotVal(day, meal);
+    if (sv.v === 'skip') return { day, meal, item: '', amount: 0 };
+    if (sv.v === 'other') return { day, meal, item: 'Other', amount: Math.max(0, Math.round(+sv.amt || 0)) };
+    const m = item(sv.v); return { day, meal, item: m?.name || '', amount: m?.price || 0 };
+  });
+}
+function claimSum() {
+  const list = claimList().filter(x => x.amount > 0);
+  let left = +S.cl.paid || 0, plan = 0;
+  list.slice().reverse().forEach(x => { const c = Math.min(x.amount, cap(), Math.max(left, 0)); left -= c; plan += c; });
+  const total = list.reduce((s, x) => s + x.amount, 0);
+  return `<div><b>${list.length} meal${list.length === 1 ? '' : 's'} · ${rs(total)}</b><small>${rs(plan)} from plan${total - plan ? ` · ${rs(total - plan)} extra (already paid)` : ''} · ${rs(Math.max(left, 0))} left</small></div>
+    <button class="btn tur" data-act="sendclaim"${S.busy ? ' disabled' : ''}>${S.busy ? 'Sending…' : 'Send'}</button>`;
+}
+function claimView() {
+  if (!S.cl) S.cl = newClaim();
+  const slots = claimSlots(), min = new Date(); min.setDate(min.getDate() - 31);
+  let last = '';
+  return `<button class="link" data-act="claimback" style="padding:0">← Back</button>
+  <h2 style="margin-top:6px">Your plan so far</h2>
+  <p class="mute" style="margin-top:0;font-size:14px">Fill this in as best you remember. <b>Sardaarji checks it</b> before anything shows in your wallet.</p>
+  <div class="card"><div class="grid2">
+    <label class="field">Plan started on<input type="date" id="clstart" value="${esc(S.cl.start)}" min="${dk(min)}" max="${today()}"></label>
+    <label class="field">Amount paid (₹)<input type="number" id="clpaid" inputmode="numeric" value="${esc(S.cl.paid)}"></label></div></div>
+  <h2 style="margin-top:18px">What did you have?</h2>
+  <p class="mute" style="margin-top:-6px;font-size:14px">Pick the main dish for each meal, or Skipped.</p>
+  ${slots.length ? slots.map(([day, meal]) => {
+    const key = day + '|' + meal, sv = slotVal(day, meal), head = day !== last ? `<p class="day">${fdw(day)}</p>` : '';
+    last = day;
+    return `${head}<div class="crow"><b class="ml">${meal === 'lunch' ? 'Lunch' : 'Dinner'}</b>
+      <select data-ck="${key}" aria-label="${meal} on ${day}"><option value="skip"${sv.v === 'skip' ? ' selected' : ''}>Skipped</option>
+      ${dishes(meal).map(m => `<option value="${esc(m.id)}"${sv.v === m.id ? ' selected' : ''}>${esc(m.name)} · ₹${m.price}</option>`).join('')}
+      <option value="other"${sv.v === 'other' ? ' selected' : ''}>Something else…</option></select>
+      ${sv.v === 'other' ? `<input type="number" inputmode="numeric" data-ca="${key}" value="${esc(sv.amt)}" placeholder="₹" aria-label="Amount">` : ''}</div>`;
+  }).join('') : '<p class="empty">No meals yet since that date.</p>'}
+  ${S.formErr ? `<p class="err">${esc(S.formErr)}</p>` : ''}
+  <div class="cartbar" id="clsum">${claimSum()}</div>`;
+}
+
 function render() {
   const live = (S.my?.today || []).filter(o => o.status < 3).length;
   nav.innerHTML = [['menu', 'Menu'], ['order', 'My order', live], ['wallet', 'Wallet']]
     .map(([k, l, b]) => `<button data-act="tab" data-v="${k}" aria-current="${k === S.view}">${l}${b ? `<em>${b}</em>` : ''}</button>`).join('');
-  main.innerHTML = { menu: menuView, order: orderView, wallet: walletView, me: meView }[S.view]();
+  main.innerHTML = { menu: menuView, order: orderView, wallet: walletView, me: meView, plan: planView, claim: claimView }[S.view]();
 }
 
 async function place() {
@@ -234,6 +318,30 @@ document.addEventListener('click', async e => {
     await loadMy();
     toast(error ? error.message : 'Order cancelled. You were not charged.');
   }
+  else if (a === 'onb') {
+    if (v === 'yes') { S.cl = newClaim(); S.formErr = ''; S.view = 'claim'; window.scrollTo(0, 0); }
+    else if (v === 'join') { await call('cpc_request_join', { p_join: true }); await loadMy(); toast(`Request sent. Pay ${rs(S.set?.plan_price ?? 3300)} to Sardaarji to start.`); return onwards(); }
+    else return onwards();
+  }
+  else if (a === 'claim') { S.cl = newClaim(); const k = S.my?.claim; if (k && k.status === 'pending') { S.cl.start = String(k.plan_start).slice(0, 10); S.cl.paid = k.paid; } S.formErr = ''; S.back = S.view === 'claim' ? 'wallet' : S.view; S.view = 'claim'; window.scrollTo(0, 0); }
+  else if (a === 'claimback') { S.cl = null; S.formErr = ''; S.view = S.pending ? 'plan' : (S.back && S.back !== 'claim' && S.back !== 'me' ? S.back : 'wallet'); }
+  else if (a === 'joinyes' || a === 'joinno') {
+    const { error } = await call('cpc_request_join', { p_join: a === 'joinyes' });
+    if (error) { toast(errMsg(error)); return; }
+    await loadMy(); toast(a === 'joinyes' ? `Request sent. Pay ${rs(S.set?.plan_price ?? 3300)} to Sardaarji to start.` : 'Request cancelled');
+  }
+  else if (a === 'sendclaim') {
+    if (S.busy) return;
+    const meals = claimList().filter(x => x.amount > 0);
+    if (!(+S.cl.paid > 0)) { S.formErr = 'Enter the amount you paid.'; render(); return; }
+    S.busy = true; S.formErr = ''; render();
+    const { data, error } = await call('cpc_submit_claim', { p_start: S.cl.start, p_paid: Math.round(+S.cl.paid), p_meals: meals });
+    S.busy = false;
+    if (error) { S.formErr = error.message || errMsg(error); render(); return; }
+    await loadMy(); toast('Sent to Sardaarji for checking');
+    if (S.pending) return onwards();
+    S.cl = null; S.view = 'wallet'; window.scrollTo(0, 0);
+  }
   else if (a === 'stopask') S.askStop = true;
   else if (a === 'signout') { me = null; saveMe(); S.my = null; S.open = {}; S.formErr = ''; S.pending = false; S.view = 'menu'; toast('Signed out on this phone'); }
   else if (a === 'stopno') S.askStop = false;
@@ -249,6 +357,16 @@ document.addEventListener('click', async e => {
   render();
 });
 
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'clstart' && t.value) { S.cl.start = t.value > today() ? today() : t.value; render(); }
+  else if (t.dataset.ck) { slotVal(...t.dataset.ck.split('|')).v = t.value; render(); }
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'clpaid') { S.cl.paid = t.value; document.getElementById('clsum').innerHTML = claimSum(); }
+  else if (t.dataset.ca) { S.cl.meals[t.dataset.ca].amt = t.value; document.getElementById('clsum').innerHTML = claimSum(); }
+});
 document.addEventListener('submit', async e => {
   if (e.target.id !== 'mef' || S.busy) return;
   e.preventDefault();
@@ -267,19 +385,20 @@ document.addEventListener('submit', async e => {
   me = { wing, flat, phone, name, pin }; saveMe();
   if (changed) { S.my = null; S.open = {}; }
   await loadMy();
+  if (data.new_pin && !(S.my?.customer?.plan_active)) { toast('PIN set. Remember it!'); S.view = 'plan'; window.scrollTo(0, 0); render(); return; }
   if (S.pending) return place();
   S.view = S.back === 'me' ? 'menu' : S.back; toast(data.new_pin ? 'PIN set. Remember it!' : 'Signed in'); render();
 });
 
 (async () => { await Promise.all([loadBase(), loadMy(), syncClock()]); autoMeal(); render(); })();
 setInterval(async () => {
-  if (document.visibilityState !== 'visible' || S.view === 'me' || S.busy) return;
-  await Promise.all([loadSet(), loadMy()]); if (S.view !== 'me' && !S.busy) render();
+  if (document.visibilityState !== 'visible' || ['me', 'plan', 'claim'].includes(S.view) || S.busy) return;
+  await Promise.all([loadSet(), loadMy()]); if (!['me', 'plan', 'claim'].includes(S.view) && !S.busy) render();
 }, 12000);
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState !== 'visible' || S.view === 'me') return;
+  if (document.visibilityState !== 'visible' || ['me', 'plan', 'claim'].includes(S.view)) return;
   S.picked = false;
-  await Promise.all([loadBase(), loadMy()]); if (S.view !== 'me') render();
+  await Promise.all([loadBase(), loadMy()]); if (!['me', 'plan', 'claim'].includes(S.view)) render();
 });
 }
 }

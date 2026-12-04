@@ -55,7 +55,8 @@ create table if not exists cpc_customers (
   created_at  timestamptz not null default now()
 );
 alter table cpc_customers add column if not exists stop_requested_at timestamptz;
-alter table cpc_customers add column if not exists plan_started_at timestamptz;   -- exact moment the plan started (meals before it never count as skipped)
+alter table cpc_customers add column if not exists plan_started_at timestamptz;
+alter table cpc_customers add column if not exists join_requested_at timestamptz;   -- PG mate asked to join the monthly plan   -- exact moment the plan started (meals before it never count as skipped)
 alter table cpc_customers add column if not exists pin_hash text;             -- bcrypt hash of the 4-digit PIN, never the PIN itself
 alter table cpc_customers add column if not exists pin_fails int not null default 0;
 alter table cpc_customers add column if not exists pin_locked_until timestamptz;
@@ -92,6 +93,21 @@ create table if not exists cpc_payments (
 alter table cpc_payments drop constraint if exists cpc_payments_kind_check;
 alter table cpc_payments add constraint cpc_payments_kind_check check (kind in ('plan','extra','refund'));
 
+-- What an existing subscriber says they paid and ate before using the app.
+-- It changes nothing until Sardaarji approves it.
+create table if not exists cpc_plan_claims (
+  id          bigint generated always as identity primary key,
+  customer_id uuid not null references cpc_customers(id) on delete cascade,
+  plan_start  date not null,
+  paid        int  not null,
+  meals       jsonb not null,                   -- [{day, meal, item, amount}]
+  total       int  not null,
+  status      text not null default 'pending' check (status in ('pending','approved','rejected')),
+  created_at  timestamptz not null default now(),
+  decided_at  timestamptz
+);
+create index if not exists cpc_plan_claims_customer on cpc_plan_claims (customer_id, status);
+
 create table if not exists cpc_admins (
   user_id uuid primary key references auth.users(id) on delete cascade
 );
@@ -115,6 +131,7 @@ alter table cpc_customers enable row level security;
 alter table cpc_orders    enable row level security;
 alter table cpc_payments  enable row level security;
 alter table cpc_admins    enable row level security;
+alter table cpc_plan_claims enable row level security;
 
 -- Anyone can read the menu and settings; only the counter can change them.
 drop policy if exists cpc_menu_read  on cpc_menu;
@@ -131,9 +148,11 @@ create policy cpc_settings_admin on cpc_settings for update to authenticated usi
 drop policy if exists cpc_customers_admin on cpc_customers;
 drop policy if exists cpc_orders_admin    on cpc_orders;
 drop policy if exists cpc_payments_admin  on cpc_payments;
+drop policy if exists cpc_claims_admin    on cpc_plan_claims;
 create policy cpc_customers_admin on cpc_customers for all to authenticated using (cpc_is_admin()) with check (cpc_is_admin());
 create policy cpc_orders_admin    on cpc_orders    for all to authenticated using (cpc_is_admin()) with check (cpc_is_admin());
 create policy cpc_payments_admin  on cpc_payments  for all to authenticated using (cpc_is_admin()) with check (cpc_is_admin());
+create policy cpc_claims_admin    on cpc_plan_claims for all to authenticated using (cpc_is_admin()) with check (cpc_is_admin());
 
 drop policy if exists cpc_admins_self on cpc_admins;
 create policy cpc_admins_self on cpc_admins for select to authenticated using (user_id = auth.uid());
@@ -312,13 +331,15 @@ begin
     'customer', jsonb_build_object(
       'name', c.name, 'wing', c.wing, 'flat', c.flat, 'phone', c.phone,
       'plan_active', c.plan_active, 'plan_start', c.plan_start, 'plan_paid', c.plan_paid,
-      'stop_requested_at', c.stop_requested_at, 'plan_started_at', c.plan_started_at,
+      'stop_requested_at', c.stop_requested_at, 'plan_started_at', c.plan_started_at, 'join_requested_at', c.join_requested_at,
       'renew_on', c.plan_start + s.plan_days,
       'days_left', case when c.plan_start is null then null else (c.plan_start + s.plan_days) - cpc__today() end),
     'used', v_used,
     'balance', c.plan_paid - v_used,
     'due', v_due,
-    'carry_forward', s.carry_forward,
+    'claim', (select jsonb_build_object('status', k.status, 'plan_start', k.plan_start, 'paid', k.paid, 'total', k.total,
+                                        'meals', jsonb_array_length(k.meals), 'created_at', k.created_at, 'decided_at', k.decided_at)
+                from cpc_plan_claims k where k.customer_id = c.id order by k.created_at desc limit 1),
     'allow', jsonb_build_object('lunch', cpc__allowance(c.id, 'lunch'), 'dinner', cpc__allowance(c.id, 'dinner')),
     'today', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -378,6 +399,55 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- PG mate asks to join the monthly plan (or takes it back). Sardaarji starts the plan once they pay.
+create or replace function cpc_request_join(p_phone text, p_pin text, p_join boolean)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v jsonb;
+begin
+  v := cpc__check_pin(p_phone, p_pin);
+  if v ? 'error' then return v; end if;
+  update cpc_customers set join_requested_at = case when p_join then now() else null end
+   where id = (v->>'id')::uuid and (not p_join or not plan_active);
+  return jsonb_build_object('ok', found);
+end $$;
+
+-- Existing subscriber tells Sardaarji when their plan started, what they paid and what they ate since.
+-- Stored as a claim for him to check; nothing in their wallet changes until he approves it.
+create or replace function cpc_submit_claim(p_phone text, p_pin text, p_start date, p_paid int, p_meals jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v jsonb; v_id uuid; v_meals jsonb; v_total int;
+begin
+  v := cpc__check_pin(p_phone, p_pin);
+  if v ? 'error' then return v; end if;
+  v_id := (v->>'id')::uuid;
+  if p_start is null or p_start > cpc__today() or p_start < cpc__today() - 31 then
+    return jsonb_build_object('error', 'Pick the date your current plan started (within the last month)', 'code', 'form');
+  end if;
+  if p_paid is null or p_paid < 0 or p_paid > 20000 then
+    return jsonb_build_object('error', 'Enter the amount you paid', 'code', 'form');
+  end if;
+  if p_meals is null or jsonb_typeof(p_meals) <> 'array' or jsonb_array_length(p_meals) > 70 then
+    return jsonb_build_object('error', 'Something was wrong with the meals list', 'code', 'form');
+  end if;
+  -- keep one entry per day + meal, only real meals between plan start and today's lunch
+  select coalesce(jsonb_agg(x order by x->>'day', x->>'meal'), '[]'::jsonb), coalesce(sum((x->>'amount')::int), 0)
+    into v_meals, v_total
+  from (
+    select distinct on (e->>'day', e->>'meal')
+           jsonb_build_object('day', (e->>'day')::date, 'meal', e->>'meal',
+                              'item', left(coalesce(e->>'item', ''), 60), 'amount', least(greatest((e->>'amount')::int, 0), 2000)) x
+      from jsonb_array_elements(p_meals) with ordinality as t(e, n)
+     where (e->>'meal') in ('lunch', 'dinner')
+       and (e->>'day')::date >= p_start
+       and ((e->>'day')::date < cpc__today() or ((e->>'day')::date = cpc__today() and e->>'meal' = 'lunch'))
+       and (e->>'amount')::int > 0
+     order by e->>'day', e->>'meal', n desc            -- if a meal is listed twice, the last one wins
+  ) z;
+  delete from cpc_plan_claims where customer_id = v_id and status in ('pending', 'rejected');
+  insert into cpc_plan_claims (customer_id, plan_start, paid, meals, total) values (v_id, p_start, p_paid, v_meals, v_total);
+  return jsonb_build_object('ok', true, 'total', v_total, 'meals', jsonb_array_length(v_meals));
+end $$;
+
 -- PG mate asks to leave the monthly plan (or takes the request back). Sardaarji settles it at the counter.
 create or replace function cpc_request_stop(p_phone text, p_pin text, p_stop boolean)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -414,6 +484,42 @@ begin
   return s;
 end $$;
 
+-- Sardaarji approves (or rejects) a claim. Approving starts the plan from the claimed date with the
+-- claimed payment, and records each claimed meal under the ₹100-per-meal rule. Extras on those
+-- meals are marked as already paid, since they were settled before the app.
+create or replace function cpc_admin_decide_claim(p_claim bigint, p_approve boolean)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare k cpc_plan_claims; s cpc_settings; m jsonb; v_left int; v_cov int; v_amt int;
+begin
+  if not cpc_is_admin() then raise exception 'Not allowed'; end if;
+  select * into k from cpc_plan_claims where id = p_claim and status = 'pending' for update;
+  if not found then return jsonb_build_object('error', 'This was already handled'); end if;
+  if not p_approve then
+    update cpc_plan_claims set status = 'rejected', decided_at = now() where id = k.id;
+    return jsonb_build_object('ok', true);
+  end if;
+  select * into s from cpc_settings where id = 1;
+  update cpc_customers
+     set plan_active = true, plan_start = k.plan_start, plan_paid = k.paid,
+         plan_started_at = (k.plan_start + time '00:00') at time zone 'Asia/Kolkata',
+         join_requested_at = null, stop_requested_at = null
+   where id = k.customer_id;
+  v_left := k.paid;
+  for m in select * from jsonb_array_elements(k.meals) loop
+    v_amt := (m->>'amount')::int;
+    v_cov := least(v_amt, s.meal_cap, greatest(v_left, 0));
+    v_left := v_left - v_cov;
+    insert into cpc_orders (customer_id, day, meal, mode, items, total, covered, extra, extra_paid, status, created_at)
+    values (k.customer_id, (m->>'day')::date, m->>'meal', 'dine',
+            jsonb_build_array(jsonb_build_object('name', coalesce(nullif(m->>'item', ''), 'Meal'), 'qty', 1, 'price', v_amt)),
+            v_amt, v_cov, v_amt - v_cov, true, 3,
+            ((m->>'day')::date + case when m->>'meal' = 'lunch' then time '13:00' else time '20:30' end) at time zone 'Asia/Kolkata');
+  end loop;
+  insert into cpc_payments (customer_id, kind, amount) values (k.customer_id, 'plan', k.paid);
+  update cpc_plan_claims set status = 'approved', decided_at = now() where id = k.id;
+  return jsonb_build_object('ok', true);
+end $$;
+
 create or replace function cpc_admin_walkin(p_phone text, p_name text, p_wing text, p_flat text,
                                             p_meal text, p_items jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -434,7 +540,8 @@ begin
   select coalesce(jsonb_agg(to_jsonb(t) order by t.wing, t.flat, t.name), '[]'::jsonb) into v
   from (
     select c.id, c.name, c.phone, c.wing, c.flat, c.plan_active, c.plan_start, c.plan_started_at, c.plan_paid, c.stop_requested_at,
-      (c.pin_hash is not null) as has_pin, (c.pin_locked_until > now()) as pin_locked,
+      (c.pin_hash is not null) as has_pin, (c.pin_locked_until > now()) as pin_locked, c.join_requested_at,
+      (select to_jsonb(k) - 'customer_id' from cpc_plan_claims k where k.customer_id = c.id and k.status = 'pending' order by k.created_at desc limit 1) as claim,
       cpc__allowance(c.id, 'lunch') as allow_lunch, cpc__allowance(c.id, 'dinner') as allow_dinner,
       coalesce((select sum(o.covered) from cpc_orders o
                  where o.customer_id = c.id and o.status <> 9 and c.plan_start is not null and o.day >= c.plan_start), 0)::int as used,
@@ -456,6 +563,10 @@ grant execute on function cpc_login(text, text, text, text, text) to anon, authe
 grant execute on function cpc_request_stop(text, text, boolean) to anon, authenticated;
 grant execute on function cpc_place_order(text, text, text, text, jsonb) to anon, authenticated;
 grant execute on function cpc_my(text, text) to anon, authenticated;
+grant execute on function cpc_request_join(text, text, boolean) to anon, authenticated;
+grant execute on function cpc_submit_claim(text, text, date, int, jsonb) to anon, authenticated;
+revoke all on function cpc_admin_decide_claim(bigint, boolean) from public, anon;
+grant execute on function cpc_admin_decide_claim(bigint, boolean) to authenticated;
 grant execute on function cpc_cancel_order(text, text, bigint) to anon, authenticated;
 grant execute on function cpc_my_month(text, text, text) to anon, authenticated;
 revoke all on function cpc_admin_window(text, text) from public, anon;
@@ -471,7 +582,7 @@ grant execute on function cpc_admin_customers() to authenticated;
 -- Newer Supabase projects don't grant these automatically. The RLS policies above still decide which rows each role can touch.
 grant usage on schema public to anon, authenticated;
 grant select on cpc_menu, cpc_settings to anon, authenticated;
-grant select, insert, update, delete on cpc_menu, cpc_customers, cpc_orders, cpc_payments to authenticated;
+grant select, insert, update, delete on cpc_menu, cpc_customers, cpc_orders, cpc_payments, cpc_plan_claims to authenticated;
 grant update on cpc_settings to authenticated;
 grant select on cpc_admins to authenticated;
 
